@@ -33,6 +33,7 @@ static double entry_blend_seconds = 0;
 static ULONGLONG blend_last = 0;
 static bool blend_was_playing = false;
 static bool hold_settled = false;
+static ULONGLONG last_recovery_try=0;
 struct Performance {
     unsigned batches = 0, unique_nodes = 0, reused_prefixes = 0;
     unsigned paused_batches = 0, unchanged_writes_skipped = 0;
@@ -57,7 +58,7 @@ static void reset() {
     source_tracks = source_morphs = source_cameras = source_ik = 0; last_frame = 0;
     state = MultiEnabled ? "not-loaded" : "disabled";
     clock = gimmd::Timeline(0); clock_started = false; applied_command = 0; commands_applied = 0;
-    performance = {}; hold_settled = false;
+    performance = {}; hold_settled = false;last_recovery_try=0;
     entry_blend_seconds = 0; blend_last = 0; blend_was_playing = false;
 }
 static bool prepare(const vmd::Motion& motion) {
@@ -168,15 +169,23 @@ static bool bind(int actor) {
     state = adaptive_reference?"character-reference-targets-bound":"all-targets-bound"; return true;
 }
 static void restore_all() {
-    if (gimmd::player_session::active) gimmd::player_session::frame.store(0);
+    namespace ps=gimmd::player_session;
+    if(ps::dynamic_session){
+        const auto now=GetTickCount64();
+        if(last_recovery_try&&now-last_recovery_try<125)return;
+        last_recovery_try=now;
+    }
+    if (gimmd::player_session::active) {
+        gimmd::player_session::frame.store(0);
+        gimmd::player_session::holding_end.store(false);
+    }
     bool pending = false;
-    ResolutionBatch batch{};
+    ResolutionBatch batch{};batch.restoring=true;
     // Local snapshots restore child-first; each target has its own retry bound.
     for (unsigned reverse = TrackCount; reverse > 0; --reverse) {
         auto& track = tracks[reverse - 1];
         if (!track.dirty) continue;
-        bool active = true; void* bone = gimmd::player_session::legacy_resolver ? resolve_steps(&active,track.steps,track.length) :
-            resolve_batch_steps(&batch,&active,track.steps,track.length);
+        bool active = true; void* bone=resolve_batch_steps(&batch,&active,track.steps,track.length);
         if (!bone || track.attempts >= 8) { pending = true; continue; }
         ++track.attempts; ++result.restore_attempts; Quat observed{};
         if (write_local(bone, &track.baseline, &observed)) {
@@ -187,15 +196,21 @@ static void restore_all() {
     if (!cloth_stabilizer::restore(&batch)) pending=true;
     if (!pelvis_helper::restore(&batch)) pending=true;
     if (!root_motion::restore(&batch)) pending = true;
-    if(gimmd::physics_bridge::restore){bool active=true;if(!gimmd::physics_bridge::restore(resolve_model(&active)))pending=true;}
+    bool model_active=true;
+    void* original_model=resolve_batch_steps(&batch,&model_active,path,model_path_size);
+    const bool physics_ok=!gimmd::physics_bridge::restore||gimmd::physics_bridge::restore(original_model);
+    if(!physics_ok)pending=true;
     if (!pending&&!reference_pose::restore(&batch)) pending=true;
-    if(gimmd::face_bridge::restore){bool active=true;if(!gimmd::face_bridge::restore(false,resolve_model(&active)))pending=true;}
+    const bool face_ok=!gimmd::face_bridge::restore||gimmd::face_bridge::restore(false,original_model);
+    if(!face_ok)pending=true;
     dirty.store(pending);
     if (pending) {
+        ps::recovery_status(!original_model?"original-model":!physics_ok?"physics":!face_ok?"face":"pose");
         animator_lease::release(); state = "pose-restoration-pending"; result.status = state; stop_requested.store(true); return;
     }
     result.restored = true; state = "all-written-targets-restored";
     finish(result.exception ? "multi-track-exception-restored" : "multi-track-stopped-restored");
+    ps::recovery_status(done.load()?"":!original_model?"original-model":"animator");
 }
 static void tick(ULONGLONG now) {
     const ULONGLONG cadence = full_mode && !gimmd::player_session::legacy_resolver ? 16 : 33;

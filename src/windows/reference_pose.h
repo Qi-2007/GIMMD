@@ -53,9 +53,11 @@ static bool restore(ResolutionBatch* batch) {
     bool ok=true;
     for(unsigned reverse=size;reverse;--reverse) {
         auto& bone=bones[reverse-1];if(!bone.dirty)continue;
-        if(bone.attempts>=8){ok=false;continue;}++bone.attempts;
+        if(bone.attempts>=8){ok=false;continue;}
         bool active=true;void* target=resolve_batch_steps(batch,&active,bone.path,bone.length);Quat actual{};
-        if(!target||!write_local(target,&bone.before,&actual)||!position(target,bone.before_position)){ok=false;continue;}
+        if(!target){ok=false;continue;}
+        ++bone.attempts;
+        if(!write_local(target,&bone.before,&actual)||!position(target,bone.before_position)){ok=false;continue;}
         bone.dirty=false;++restores;
     }
     if(size)status=ok?"reference-pose-restored":"reference-pose-restore-pending";return ok;

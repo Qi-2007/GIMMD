@@ -30,9 +30,44 @@ static void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 static bool near(double a, double b) { return std::abs(a-b) < 1e-5; }
+static void test_hair_and_skirt_swing(){
+    namespace cloth=gimmd::cloth_links;
+    namespace bc=gimmd::body_collision;
+    struct Joint {const wchar_t* name;int parent_node;};
+    struct Particle {unsigned path;int parent_global;bool real,skirt;unsigned drape_depth=0,strand_depth=0;bool hair=false;};
+    const Joint joints[]={{L"Bip001 Head",-1},{L"+HairB L K01",0},{L"+HairB L K02",1},
+        {L"+HairS L B01",0},{L"+HairS L B02",3},{L"+HairS L B03",4},{L"+HairB CB A01",0},{L"+HairB CB A02",6},
+        {L"Bip001 Spine",-1},{L"+SkirtB CB A01",8},{L"+SkirtB CB A02",9},{L"+SkirtB CB A03",10},{L"Hat",0}};
+    Particle ps[]={{4,-1,true,false},{5,0,true,false},{0,1,false,false},{9,-1,true,true},{0,3,false,true},
+        {12,0,true,false},{6,-1,true,false},{7,6,true,false}};
+    unsigned chain[12]{};
+    check(cloth::missing_hair_chain(joints,13,1,ps,8,chain,false)==2&&chain[1]==2,"missing Collei back hair chain");
+    check(!cloth::missing_hair_chain(joints,13,3,ps,8,chain,false),"acquired a partially native hair chain");
+    check(!cloth::missing_hair_chain(joints,13,6,ps,0,chain,true),"pinned braid acquired supplemental hair physics");
+    check(cloth::missing_skirt_chain(joints,13,9,ps,0,chain)==3,"unowned rear skirt failed to bind");
+    const auto roots=cloth::classify_strands(joints,ps,8,true);
+    check(roots.hair==1&&roots.skirt==1&&ps[2].hair&&ps[2].strand_depth==3&&ps[4].strand_depth==2,"native strand tip lost its family or depth");
+    check(!ps[5].strand_depth&&!ps[6].strand_depth&&!ps[7].strand_depth,"unrelated or fixed joints acquired swing");
+    float lag[2]{};
+    for(unsigned family=0;family<2;++family){
+        const bc::Vec rest{0,-.15f,0};auto current=rest,previous=rest;
+        bc::Vec anchor{};float stretch=0;
+        for(unsigned frame=0;frame<240;++frame){
+            if(frame<12)anchor.x+=.01f;
+            auto next=gimmd::skinned_cloth::predict_strand(current,previous,anchor,rest,.15f,2,family==1,1.f/60);
+            if(frame==11)lag[family]=anchor.x-next.x;
+            stretch=std::max(stretch,std::abs(bc::length(bc::sub(next,anchor))-.15f));
+            previous=current;current=next;
+        }
+        check(lag[family]>.015f&&stretch<.00001f,"moving strand followed rigidly or stretched");
+        check(bc::length(bc::sub(current,bc::add(anchor,rest)))<.0001f,"strand failed to settle after its anchor stopped");
+    }
+    check(lag[1]>lag[0],"hair has no additional freedom compared to the fitted skirt");
+}
 static void test_accessory_rigs() {
     struct Joint {const wchar_t* name;int parent_node;};
-    struct Particle {unsigned path;int parent_global;bool real;unsigned drape_depth=0;bool cape=false;};
+    using EarLink=gimmd::accessory_rig::EarLink;
+    struct Particle {unsigned path;int parent_global;bool real;unsigned drape_depth=0;bool cape=false,head_ornament=false;EarLink ear_link=EarLink::None;};
     // Recorded chain layouts for Lumine and Barbara, plus Nahida's shared back seam.
     for(const bool clavicle:{true,false}){
         const Joint paths[]={{clavicle?L"Bip001 L Clavicle":L"Bip001 Spine2",-1},
@@ -60,6 +95,71 @@ static void test_accessory_rigs() {
     const auto flaps_only=gimmd::accessory_rig::classify(flaps,10,particles,0,flap_mounts);
     check(flaps_only.unowned_chains==2&&flap_mounts[1]==2&&flap_mounts[4]==5,"short unowned cape or pouch was missed");
     check(flap_mounts[6]<0&&flap_mounts[7]<0,"isolated shoulder trim or shared equipment attachment was driven");
+    // Amber's two costumes share this topology. The left pouch particles start
+    // one joint below its mount; the right pouch has no particles at all.
+    const Joint amber[]={{L"Bip001",-1},{L"+PelvisTwist CF A01",0},{L"+LegBagS L A03",1},
+        {L"+LegBagS L A04",2},{L"+LegBagS L A05",3},{L"+LegBagS L A06",4},
+        {L"Bip001 R Thigh",0},{L"+LegBagS R A01",6},{L"+LegBagS R A02",7},
+        {L"Bip001 Head",0},{L"+EarS L A01",9},{L"+EarS L A02",10},{L"+EarS R A01",9},{L"+EarS R A02",12},
+        {L"PRIVATE_Pendant",2}};
+    Particle native[]={{3,-1,true},{4,0,true},{5,1,true},{10,-1,true},{11,3,true},{0,4,false},
+        {12,-1,true},{13,6,true},{0,7,false}};
+    int plan[std::size(amber)]{};
+    auto detected=gimmd::accessory_rig::classify(amber,unsigned(std::size(amber)),native,unsigned(std::size(native)),plan);
+    check(detected.bags==1&&detected.head_ornaments==2&&detected.unowned_chains==1,"Amber accessory roots missing");
+    check(plan[1]<0&&plan[2]==3&&plan[7]==8&&plan[3]<0&&plan[10]<0&&plan[14]<0,"pouch mount lost or native/rigid attachment driven twice");
+    check(native[2].drape_depth==3&&!native[2].head_ornament&&native[5].head_ornament&&native[8].head_ornament,"accessory endpoints lost swing");
+    for(const auto model:{L"Other",L"Avatar_Girl_Bow_Ambor",L"Avatar_Girl_Bow_AmborCostumeWic"}){
+        for(auto& p:native)p.ear_link=EarLink::None;
+        const bool amber_model=std::wstring_view(model)!=L"Other";
+        check(gimmd::accessory_rig::mark_amber_ears(model,amber,native,unsigned(std::size(native)))==amber_model,"ear profile selected wrong model");
+        for(unsigned p=0;p<std::size(native);++p){
+            auto expected=EarLink::None;
+            if(amber_model&&(p==4||p==7))expected=EarLink::FixedBase;
+            if(amber_model&&(p==5||p==8))expected=EarLink::FlexibleTip;
+            check(native[p].ear_link==expected,"ear root, tip or unrelated particle misclassified");
+        }
+    }
+    const Joint other[]={{L"Bip001 Head",-1},{L"+HatU L A01",0},{L"+HatU L A02",1},
+        {L"+EardropS L A01",0},{L"+PendantS R A02",3},{L"+EyeBone L A01",0},
+        {L"WeaponRoot",-1},{L"+PelvisTwist CF A01",6},{L"+LegBagS L A03",7},{L"+LegBagS L A04",8},
+        {L"+EarS L A01",6},{L"+EarS L A02",10}};
+    int other_plan[std::size(other)]{};
+    detected=gimmd::accessory_rig::classify(other,unsigned(std::size(other)),native,0,other_plan);
+    check(detected.unowned_chains==1&&other_plan[1]==2&&other_plan[3]<0&&other_plan[8]<0&&other_plan[10]<0,"head mount crossed accessory or attachment boundaries");
+    namespace skin=gimmd::skinned_cloth;
+    namespace bc=gimmd::body_collision;
+    skin::AttachmentSwing ribbon;
+    const bc::Vec rest{0,.12f,0};
+    const bc::Capsule body[1]{};const float radii[1]{};
+    bc::Vec direction{},anchor{};float lag=0;
+    for(unsigned frame=0;frame<240;++frame){
+        if(frame<12)anchor.x+=.01f;
+        direction=ribbon.advance(anchor,rest,.42f,1.f/60,body,radii,true);
+        if(frame==11)lag=-direction.x;
+    }
+    check(lag>.015f&&bc::length(bc::sub(direction,rest))<.0001f,"upright ribbon did not sway and settle");
+    // Roll the head, hold it tilted, and verify the tips settle in head
+    // space. A world-up target or gravity-biased spring fails this case.
+    const bc::Vec rest_tip{.035f,.09f,0};
+    bc::Vec current=bc::add(rest,rest_tip),previous=current;
+    float maximum_lag=0,minimum_cosine=1;
+    for(unsigned frame=0;frame<240;++frame){
+        const float angle=.08f*std::min(frame,12u);
+        skin::Frame head;
+        head.axis[0]={std::cos(angle),std::sin(angle),0};
+        head.axis[1]={-std::sin(angle),std::cos(angle),0};
+        const auto base=skin::vector(head,rest),target=skin::vector(head,rest_tip);
+        const float span=bc::length(target);
+        const auto predicted=skin::predict_strand(current,previous,base,target,span,1,true,1.f/60,0.f);
+        const auto tip=skin::ear_tip_direction(target,bc::sub(predicted,base));
+        const auto next=bc::add(base,tip);
+        previous=bc::add(current,bc::sub(next,predicted));current=next;
+        minimum_cosine=std::min(minimum_cosine,bc::dot(target,tip)/(span*span));
+        maximum_lag=std::max(maximum_lag,bc::length(bc::sub(tip,target)));
+        if(frame==239)check(bc::length(bc::sub(tip,target))<.0001f,"ear retained sideways sag at rest");
+    }
+    check(maximum_lag>.005f&&minimum_cosine>=std::cos(.20944f)-.00001f,"ear tip failed to sway within its cone");
 }
 struct Bytes {
     std::vector<uint8_t> data;
@@ -110,6 +210,7 @@ int wmain(int argc, wchar_t** argv) {
             "motion mapping coverage changed");
         auto bytes = fixture();
         test_accessory_rigs();
+        test_hair_and_skirt_swing();
         vmd::Motion m;
         std::string error;
         check(vmd::Parse(bytes.data,m,error),"valid fixture rejected");

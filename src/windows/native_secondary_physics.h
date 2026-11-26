@@ -23,7 +23,11 @@ struct Particle {uintptr_t token=0,bone=0;unsigned path=0;bool real=false;int pa
     bool synthetic=false,front_flap_tip=false;contact::Vec current{},previous{},end_local{};
     int short_panel_upper=-1;
     unsigned drape_depth=0; // native root is attached to the simulated upper joint
-    bool cape=false;
+    unsigned strand_depth=0;
+    gimmd::accessory_rig::EarLink ear_link=gimmd::accessory_rig::EarLink::None;
+    contact::Vec ear_rest_local{};
+    bool hair=false;
+    bool cape=false,head_ornament=false;
     unsigned bone_index=0;double maximum_world_error=0,last_world_error=0;
     bool cloth=false,skirt=false,rear_skirt=false,fitted_rear=false;float skirt_radius=0,skirt_right=0,skirt_forward=0,front_half_width=0;
     contact::Vec rest_direction{},last_direction{};float radii[BodyCapsules]{},segment_radii[BodyCapsules]{};
@@ -32,7 +36,7 @@ struct Bone {unsigned path=0;Quat rotation{},last_rotation{};position::Vec local
 struct AccessoryMount {
     gimmd::collei_shoulder::ContactDamping offset_damping{};
     unsigned bone=0;
-    bool cape=false;
+    bool cape=false,head_ornament=false;
     contact::Vec seam{},tip{},cover_offset{};
     skin::Frame solved_frame{};
     contact::Vec local_tip{};
@@ -115,7 +119,10 @@ struct Context {
     Bone bones[512]{};unsigned bone_count=0,restores=0;
     AccessoryMount mounts[32]{};unsigned mount_count=0;
     gimmd::accessory_rig::Roots accessory_roots{};
+    bool has_amber_ears=false;
     bool has_cape_mount=false;
+    gimmd::cloth_links::StrandRoots strand_roots{};
+    unsigned hair_mounts=0;
     gimmd::cloth_surface::CapeArm cape_arms[2]{};
     ShoulderCover shoulders[2]{};
     ShoulderPose last_shoulder_pose{};
@@ -148,7 +155,8 @@ namespace skin_proxy {static void reset();}
 static const Context empty_context{};
 static void reset_context(){s=empty_context;}
 static bool bind_accessory_mounts();
-static bool bind_rig_accessories();
+static bool bind_rig_accessories(bool head_only);
+static bool bind_hair_mounts();
 static bool prepare() {
     if(s.dirty)return false;reset_context();skin_proxy::reset();
     s.requested=std::filesystem::exists(gimmd::player_session::directory/L"physics-enabled.flag");
@@ -291,9 +299,11 @@ static bool bind(void* model,void* const* body,unsigned body_count) {
         if(!motion::read_local(parent_bone,&bone.rotation)||!position::read(position::get,parent_bone,&bone.local))return false;
     }
     if(s.collisions){
-        if(!std::wcscmp(s.paths[0].name,L"Avatar_Girl_Bow_Collei")){
-            if(!bind_accessory_mounts())return false;
-        }else if(!bind_rig_accessories())return false;
+        const bool calibrated_outfit=!std::wcscmp(s.paths[0].name,L"Avatar_Girl_Bow_Collei");
+        if(calibrated_outfit&&!bind_accessory_mounts())return false;
+        if(!bind_rig_accessories(calibrated_outfit))return false;
+        if(!bind_hair_mounts())return false;
+        s.strand_roots=gimmd::cloth_links::classify_strands(s.paths,s.particles,s.particle_count,gimmd::player_session::stabilize_braid);
     }
     if(!s.array_count||!s.bone_count)return false;s.bound=true;s.status="bound";return true;
 }
@@ -311,7 +321,8 @@ static bool skirt_tip_contact(unsigned index) {
     return true;
 }
 static bool surface_particle(unsigned p) {
-    return s.particles[p].real||s.particles[p].skirt||s.particles[p].drape_depth>1;
+    const auto& particle=s.particles[p];
+    return particle.real||particle.skirt||particle.drape_depth>1||(particle.hair&&particle.strand_depth>1);
 }
 static void* resolve_path(unsigned index,void* model,void* (&cache)[768]) {
     if(index>=s.path_count)return nullptr;if(cache[index])return cache[index];const auto& path=s.paths[index];void* target=model;
@@ -329,11 +340,16 @@ static void* resolve_component(const Component& c,void* model,void* (&cache)[768
         identity(hierarchy::component_game_object(value))!=c.owner)return nullptr;
     return value;
 }
-static bool resolve(void* model,void* (&arrays)[32],void* (&bones)[512]) {
+static bool resolve(void* model,void* (&arrays)[32],void* (&bones)[512],bool restoring=false) {
     if(!model||identity(model)!=s.model)return false;void* cache[768]{};
     for(unsigned b=0;b<s.bone_count;++b){bones[b]=resolve_path(s.bones[b].path,model,cache);if(!bones[b])return false;}
     for(unsigned d=0;d<s.array_count;++d){const auto& a=s.arrays[d];arrays[d]=resolve_component(a.component,model,cache);
-        if(!arrays[d]||animator_enabled(arrays[d]))return false;
+        if(!arrays[d])return false;
+        // Cleanup restores the captured transforms and component controls.
+        // A reactivated character can have a new simulation on the same
+        // component. Only playback consumes the old particle snapshots.
+        if(restoring)continue;
+        if(animator_enabled(arrays[d]))return false;
         uintptr_t values=0;unsigned count=0;
         if(!list(arrays[d],0x200,values,count)||count!=a.count)return false;
         for(unsigned p=0;p<count;++p){void* value=nullptr,*bone=nullptr;int parent_node=-1;bool real=false;const auto& expected=s.particles[a.first+p];
@@ -722,9 +738,7 @@ static void solve_links(const contact::Capsule (&capsules)[BodyCapsules]) {
         ++s.link_iterations;}
 }
 #include "skinned_cloth_proxy.h"
-static bool bind_rig_accessories(){
-    int child_path[std::size(s.paths)]{};
-    s.accessory_roots=gimmd::accessory_rig::classify(s.paths,s.path_count,s.particles,s.synthetic_first,child_path);
+static bool bind_chain_mounts(const int* child_path,bool hair){
     for(unsigned i=1;i<s.path_count;++i){
         if(child_path[i]<0)continue;
         if(s.mount_count>=std::size(s.mounts)||s.bone_count>=std::size(s.bones))break;
@@ -742,12 +756,31 @@ static bool bind_rig_accessories(){
         if(!motion::read_local(bone,&saved.rotation)||
            !position::read(position::get,bone,&saved.local))return false;
         saved.path=i;mount.bone=s.bone_count++;
-        mount.cape=gimmd::accessory_rig::kind(s.paths[i].name)==gimmd::accessory_rig::Kind::Cape;
+        const auto family=gimmd::accessory_rig::kind(s.paths[i].name);
+        mount.cape=family==gimmd::accessory_rig::Kind::Cape;
+        mount.head_ornament=family==gimmd::accessory_rig::Kind::HeadOrnament;
         s.has_cape_mount|=mount.cape;
-        mount.max_angle=(mount.cape?40.f:35.f)*.017453293f;
+        mount.max_angle=(hair||mount.head_ornament?24.f:mount.cape?40.f:35.f)*.017453293f;
+        if(hair)++s.hair_mounts;
         ++s.mount_count;
     }
     return true;
+}
+static bool bind_rig_accessories(bool head_only){
+    int child_path[std::size(s.paths)]{};
+    s.accessory_roots=gimmd::accessory_rig::classify(s.paths,s.path_count,s.particles,s.synthetic_first,child_path,head_only);
+    s.has_amber_ears=gimmd::accessory_rig::mark_amber_ears(s.paths[0].name,s.paths,s.particles,s.synthetic_first);
+    return bind_chain_mounts(child_path,false);
+}
+static bool bind_hair_mounts(){
+    int children[std::size(s.paths)];
+    std::fill_n(children,s.path_count,-1);
+    for(unsigned root=1;root<s.path_count;++root){
+        unsigned chain[12]{};
+        const auto length=gimmd::cloth_links::missing_hair_chain(s.paths,s.path_count,root,s.particles,s.synthetic_first,chain,gimmd::player_session::stabilize_braid);
+        for(unsigned j=1;j<length;++j)children[chain[j-1]]=int(chain[j]);
+    }
+    return bind_chain_mounts(children,true);
 }
 static bool bind_accessory_mounts(){
     struct Spec {
@@ -960,7 +993,7 @@ static bool swing_accessory_mounts(void* const* bones,const contact::Capsule (&c
         }
         const auto prior=mount.swing.initialized?contact::sub(mount.swing.current,basis.position):rest;
         auto direction=mount.swing.advance(basis.position,rest,mount.max_angle,
-            float(gimmd::secondary_physics::Clock::Step),capsules,mount.radii);
+            float(gimmd::secondary_physics::Clock::Step),capsules,mount.radii,mount.head_ornament);
         if(mount.cape){
             auto fitted=fit_cape(basis.position,rest,direction,mount.max_angle,s.cape_mount_contacts);
             if(contact::length(contact::sub(fitted,direction))>.00001f){
@@ -1144,7 +1177,8 @@ static contact::Vec transported_reference(unsigned p,const CollisionFrame& f) {
             contact::sub(f.points[parent_index],f.points[grandparent]),direction);
     return direction;
 }
-static bool collision_pass(void* const* arrays,void* const* bones,const contact::Capsule (&capsules)[BodyCapsules],bool calibrate,bool reset_history=false) {
+static bool collision_pass(void* const* arrays,void* const* bones,const contact::Capsule (&capsules)[BodyCapsules],const skin::Frame& head_frame,bool calibrate,bool reset_history=false) {
+    using EarLink=gimmd::accessory_rig::EarLink;
     for(unsigned c=0;c<BodyCapsules;++c)diagnostic_capsules[c]=capsules[c];
     const unsigned count=s.particle_count;
     auto& particles=collision_frame.objects;auto& points=collision_frame.points;auto& previous=collision_frame.previous;
@@ -1155,7 +1189,13 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
             target=gimmd::skinned_cloth::point(matrix,particle.end_local);}
         collision_frame.reference[p]=target;
         if(calibrate||reset_history||particle.parent_global<0)particle.current=particle.previous=target;
-        else {
+        else if(particle.strand_depth>1){
+            const auto parent_index=unsigned(particle.parent_global);
+            const auto past=particle.current;
+            particle.current=skin::predict_strand(past,particle.previous,points[parent_index],contact::sub(target,collision_frame.reference[parent_index]),
+                particle.rest_length,particle.strand_depth-1,false,float(gimmd::secondary_physics::Clock::Step));
+            particle.previous=past;
+        }else {
             const auto next=gimmd::skinned_cloth::predict_tip(particle.current,particle.previous,target,particle.rest_length);
             particle.previous=particle.current;
             particle.current=next;
@@ -1174,7 +1214,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         if(!read_bytes(address+0x108,offsets+p,12)||!read_bytes(address+0x160,&local,12)||!read_bytes(address+0x150,&old,12))return false;
         points[p]=contact::add(local,offsets[p]);previous[p]=contact::add(old,offsets[p]);original[p]=points[p];
         if(!contact::finite(points[p])||!contact::finite(previous[p]))return false;
-        if(expected.drape_depth&&(calibrate||reset_history))
+        if((expected.drape_depth||expected.strand_depth)&&(calibrate||reset_history))
             s.particles[p].current=s.particles[p].previous=points[p];
         if(expected.parent_global>=0)native_lengths[p]=contact::length(contact::sub(points[p],points[expected.parent_global]));
         if((calibrate||reset_history)&&expected.parent_global>=0)s.particles[p].last_direction=contact::sub(points[p],points[expected.parent_global]);
@@ -1183,6 +1223,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
             if(particle.skirt){const auto radial=contact::radial(s.hip_origin,s.hip_up,points[p]);particle.skirt_radius=contact::length(radial);
                 particle.skirt_right=contact::dot(radial,s.hip_right);particle.skirt_forward=contact::dot(radial,s.hip_forward);}
             if(parent_index>=0){particle.rest_direction=contact::sub(points[p],points[parent_index]);particle.rest_length=contact::length(particle.rest_direction);}
+            if(particle.ear_link!=EarLink::None&&!skin::inverse(head_frame,contact::add(head_frame.position,particle.rest_direction),particle.ear_rest_local))return false;
             const bool rear=particle.fitted_rear;
             for(unsigned c=0;c<skirt_capsule_count(rear);++c){particle.normals[c]=contact::sub(points[p],contact::nearest(capsules[c],points[p]));
                 // Preserve the model's fitted neutral pose; a coarse body proxy
@@ -1220,17 +1261,36 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         return calibrate_links(capsules)&&calibrate_front_seam(bones);
     }
     if(reset_history)return true;
-    // Keep native roots at the shoulders. Predict the two ribbons before
-    // contacts, so both length and body clearance act on the hanging shape.
+    // Roots follow the animated body. Predict free motion before the shared
+    // length, panel and collision constraints act on the strands.
     for(unsigned p=0;p<s.synthetic_first;++p){
         const auto& particle=s.particles[p];
+        if(particle.strand_depth>1&&surface_particle(p)){
+            const auto parent_index=unsigned(particle.parent_global);
+            native_lengths[p]=particle.rest_length;
+            points[p]=skin::predict_strand(particle.current,particle.previous,points[parent_index],contact::sub(original[p],original[parent_index]),
+                particle.rest_length,particle.strand_depth-1,particle.hair,float(gimmd::secondary_physics::Clock::Step));
+            previous[p]=particle.current;
+            collision_frame.reference[p]=points[p];
+        }
         if(!particle.drape_depth)continue;
         if(particle.drape_depth>1){
             const int parent_index=particle.parent_global;
             const auto native_direction=contact::sub(original[p],original[parent_index]);
             native_lengths[p]=particle.rest_length;
-            points[p]=skin::predict_drape(particle.current,particle.previous,points[parent_index],native_direction,
-                particle.rest_length,particle.drape_depth-1,float(gimmd::secondary_physics::Clock::Step));
+            const float step=float(gimmd::secondary_physics::Clock::Step);
+            if(particle.ear_link!=EarLink::None){
+                const auto rest=skin::vector(head_frame,particle.ear_rest_local);
+                points[p]=contact::add(points[parent_index],rest);
+                if(particle.ear_link==EarLink::FlexibleTip)
+                    points[p]=skin::predict_strand(particle.current,particle.previous,points[parent_index],rest,
+                        particle.rest_length,1,true,step,0.f);
+            }else if(particle.head_ornament)
+                points[p]=skin::predict_strand(particle.current,particle.previous,points[parent_index],native_direction,
+                    particle.rest_length,particle.drape_depth-1,true,step);
+            else
+                points[p]=skin::predict_drape(particle.current,particle.previous,points[parent_index],native_direction,
+                    particle.rest_length,particle.drape_depth-1,step);
             previous[p]=particle.current;
         }
         collision_frame.reference[p]=points[p];
@@ -1239,6 +1299,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
     unsigned hits=0,segment_hits=0;
     for(unsigned iteration=0;iteration<8;++iteration){solve_links(capsules);solve_panels(capsules);for(unsigned p=0;p<count;++p){const auto& particle=s.particles[p];
         if(particle.parent_global<0)continue;
+        if(particle.ear_link==EarLink::FixedBase)continue;
         const auto original_direction=transported_reference(p,collision_frame);
         // Virtual endpoints encode orientation. Carry them with their real parent
         // instead of independently projecting an artificial point into the body.
@@ -1264,6 +1325,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
                 points[p],previous[p],particle.segment_normals[c])){++hits;++segment_hits;}}
     }}
     for(unsigned p=0;p<count;++p){const auto& particle=s.particles[p];if(particle.parent_global<0)continue;
+        if(particle.ear_link==EarLink::FixedBase){s.particles[p].last_direction=contact::sub(points[p],points[particle.parent_global]);continue;}
         if(!surface_particle(p)||native_lengths[p]<1e-6f){
             points[p]=contact::add(points[particle.parent_global],transported_reference(p,collision_frame));
             if(s.particles[particle.parent_global].skirt)++s.transported_ends;
@@ -1276,7 +1338,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         // Skirts need room to move around a bent thigh. Hair keeps the tighter
         // cone; neither path permits a strand to reverse direction in one solve.
         const bool connected_child=s.upper_ring&&particle.skirt&&s.particles[particle.parent_global].parent_global>=0;
-        if(contact::limit_direction(reference,direction,connected_child?.34906585f:particle.cloth?.78539816f:.20943951f))++s.contact_limits;
+        if(contact::limit_direction(reference,direction,connected_child?.34906585f:particle.cloth?.78539816f:particle.hair&&particle.strand_depth?.5235988f:.20943951f))++s.contact_limits;
         if(particle.front_half_width>0&&s.settings.front_angle>0){
             auto fitted=fit_front_strip(points[particle.parent_global],direction,particle.front_half_width,capsules);
             if(contact::length(contact::sub(fitted,direction))>1e-6f){
@@ -1287,14 +1349,16 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         // Bound actual consecutive simulation steps as well as the native-pose
         // correction. A contact changing side must not snap the skirt back.
         if(particle.cape)direction=fit_cape(points[particle.parent_global],reference,direction,.78539816f,s.cape_ribbon_contacts);
-        if((particle.cloth||particle.drape_depth)&&contact::limit_direction(particle.last_direction,direction,.17453293f))++s.temporal_limits;
+        if((particle.cloth||particle.drape_depth||particle.strand_depth)&&contact::limit_direction(particle.last_direction,direction,.17453293f))++s.temporal_limits;
+        if(particle.ear_link==EarLink::FlexibleTip)direction=skin::ear_tip_direction(skin::vector(head_frame,particle.ear_rest_local),direction);
         const auto constrained=contact::add(points[particle.parent_global],direction);
         previous[p]=contact::add(previous[p],contact::sub(constrained,points[p]));points[p]=constrained;
         s.particles[p].last_direction=direction;
     }
     // All corrections are checked before the first managed particle write.
     for(unsigned p=0;p<count;++p){const auto& particle=s.particles[p];if(particle.parent_global<0)continue;
-        const auto predicted=particle.drape_depth?collision_frame.reference[p]:original[p];
+        const bool predicted_native_strand=!particle.synthetic&&particle.strand_depth>1&&surface_particle(p);
+        const auto predicted=particle.drape_depth||predicted_native_strand?collision_frame.reference[p]:original[p];
         const float correction=contact::length(contact::sub(points[p],predicted));
         if(!contact::finite(points[p])||!contact::finite(previous[p])||correction>std::max(.3f,particle.rest_length*4))return false;
         s.maximum_contact=std::max(s.maximum_contact,double(correction));
@@ -1309,7 +1373,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
                 remaining(particle.segment_radii[c]-contact::length(contact::sub(pair.point,pair.axis)),true);}}
     }
     for(unsigned p=0;p<count&&!s.reapply_only;++p){if(s.particles[p].parent_global<0)continue;
-        if(s.particles[p].drape_depth){s.particles[p].current=points[p];s.particles[p].previous=previous[p];}
+        if(s.particles[p].drape_depth||s.particles[p].strand_depth){s.particles[p].current=points[p];s.particles[p].previous=previous[p];}
         if(s.particles[p].synthetic){s.particles[p].current=points[p];s.particles[p].previous=previous[p];continue;}
         const auto local=contact::sub(points[p],offsets[p]),old=contact::sub(previous[p],offsets[p]);
         auto* address=static_cast<uint8_t*>(particles[p]);std::memcpy(address+0x160,&local,12);std::memcpy(address+0x150,&old,12);
@@ -1444,6 +1508,8 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
             s.maximum_hold_error=std::max(s.maximum_hold_error,std::max(double(hierarchy::roundtrip::error(rotation,s.bones[b].last_rotation)),double(position::error(local,s.bones[b].last_local))));}
         s.status=playing?"waiting-for-step":"paused";return true;}
     contact::Capsule capsules[BodyCapsules]{};if(s.collisions&&!body_capsules(body,count,capsules))return false;
+    skin::Frame head_frame{};
+    if(s.has_amber_ears&&!skin_proxy::frame(body[5],head_frame))return false;
     s.dirty=true;for(unsigned b=0;b<s.bone_count;++b)s.bones[b].dirty=true;
     if(plan.reset){
         for(unsigned i=0;i<s.mount_count;++i){
@@ -1465,8 +1531,8 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
         if(!swing_accessory_mounts(bones,capsules,true)||!upper_skirt_contacts(model,bones,capsules,true))return false;
         s.upper_calibrated=true;
     }
-    if(s.collisions&&!s.contacts_calibrated){if(!collision_pass(arrays,bones,capsules,true))return false;s.contacts_calibrated=true;}
-    else if(s.collisions&&plan.reset){if(!collision_pass(arrays,bones,capsules,false,true))return false;}
+    if(s.collisions&&!s.contacts_calibrated){if(!collision_pass(arrays,bones,capsules,head_frame,true))return false;s.contacts_calibrated=true;}
+    else if(s.collisions&&plan.reset){if(!collision_pass(arrays,bones,capsules,head_frame,false,true))return false;}
     if(s.collisions&&!skin_proxy::calibrate(model,bones,capsules))return false;
     position::Vec before[512]{};Quat before_rotation[512]{};
     for(unsigned b=0;b<s.bone_count;++b)if(!position::read(position::get,bones[b],&before[b])||!motion::read_local(bones[b],&before_rotation[b]))return false;
@@ -1483,7 +1549,7 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
         for(unsigned d=0;d<s.array_count;++d){reset_transforms(arrays[d]);
             if(s.collisions){if(!integrate_with_contacts(arrays[d],s.arrays[d]))return false;}
             else simulate(arrays[d],float(gimmd::secondary_physics::Clock::Step));}
-        if(s.collisions){if(!skin_proxy::capture(bones)||!collision_pass(arrays,bones,capsules,false))return false;
+        if(s.collisions){if(!skin_proxy::capture(bones)||!collision_pass(arrays,bones,capsules,head_frame,false))return false;
             for(unsigned d=0;d<s.array_count;++d){apply_particles(arrays[d]);flush_pose(arrays[d]);}
             if(!apply_synthetic(bones))return false;
             if(!support_front_seam(bones,capsules))return false;
@@ -1540,10 +1606,10 @@ static bool tick(void* model,double seconds,uint64_t epoch,bool playing,void* co
 }
 static bool restore(void* model) {
     if(!s.dirty)return true;bool ok=false;
-    __try {void* arrays[32]{},*bones[512]{};if(resolve(model,arrays,bones)){
+    __try {void* arrays[32]{},*bones[512]{};if(resolve(model,arrays,bones,true)){
         ok=true;for(unsigned b=0;b<s.bone_count;++b)if(s.bones[b].dirty){
             if(put_pose(bones[b],s.bones[b])){s.bones[b].dirty=false;++s.restores;}else ok=false;}
-        if(ok){for(unsigned d=0;d<s.array_count;++d){reset_particles(arrays[d]);auto& a=s.arrays[d];if(a.controls_dirty){auto* address=static_cast<uint8_t*>(arrays[d]);
+        if(ok){for(unsigned d=0;d<s.array_count;++d){if(!animator_enabled(arrays[d]))reset_particles(arrays[d]);auto& a=s.arrays[d];if(a.controls_dirty){auto* address=static_cast<uint8_t*>(arrays[d]);
                 std::memcpy(address+0x1bc,&a.scale_before,4);std::memcpy(address+0x1d8,&a.move_before,12);std::memcpy(address+0x1cc,&a.reference_move_before,12);a.controls_dirty=false;}}
             s.dirty=false;}
     }}__except(EXCEPTION_EXECUTE_HANDLER){ok=false;}
@@ -1565,7 +1631,8 @@ static void report(std::ostream& out) {
        <<",\"segmentContacts\":"<<s.segment_contacts<<",\"clothMargin\":"<<s.cloth_margin<<",\"maximumRemainingPenetration\":"<<s.maximum_remaining_penetration
        <<",\"capeMountArmCorrections\":"<<s.cape_mount_contacts<<",\"capeRibbonArmCorrections\":"<<s.cape_ribbon_contacts
        <<",\"autoCapeRoots\":"<<s.accessory_roots.capes<<",\"autoBagRoots\":"<<s.accessory_roots.bags<<",\"accessoryMounts\":"<<s.mount_count
-       <<",\"autoUnownedAccessoryChains\":"<<s.accessory_roots.unowned_chains
+       <<",\"autoHeadOrnamentRoots\":"<<s.accessory_roots.head_ornaments<<",\"autoUnownedAccessoryChains\":"<<s.accessory_roots.unowned_chains
+       <<",\"hairSwingRoots\":"<<s.strand_roots.hair<<",\"skirtSwingRoots\":"<<s.strand_roots.skirt<<",\"supplementalHairJoints\":"<<s.hair_mounts
        <<",\"shoulderPanelContactsLR\":["<<s.shoulders[0].contacts<<','<<s.shoulders[1].contacts<<']'
        <<",\"shoulderPanelOverlapLR\":["<<s.shoulders[0].overlap<<','<<s.shoulders[1].overlap<<']'
        <<",\"shoulderPanelRemainingLR\":["<<s.shoulders[0].remaining<<','<<s.shoulders[1].remaining<<']'

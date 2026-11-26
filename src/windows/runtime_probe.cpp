@@ -1500,6 +1500,30 @@ int wmain(int argc,wchar_t** argv) {
         mock_multi_fixture(); playback_fault = 3; mp::tick(1000);
         check(mp::done.load() && mp::result.exception && !mp::dirty.load() && hierarchy::animator_lease::restored,
             "partial batch exception left target states dirty");
+        // The switched-out avatar can remain inactive in a different party slot.
+        mock_multi_fixture();
+        gimmd::player_session::dynamic_session=true;gimmd::player_session::mmd_requested.store(true);
+        mp::tick(1000);mp::tick(2000);
+        mock_nodes[1].active=false;mock_nodes[2].active=true;
+        const auto new_avatar_pose=mock_nodes[2].local;
+        std::swap(mock_nodes[0].children[0],mock_nodes[0].children[1]);
+        mp::tick(2040);
+        check(mp::done.load()&&mp::result.restored&&mock_lease_enabled&&mp::multi::tracks[9].restored,
+              "switching party slots left the old avatar in recovery");
+        check(hierarchy::roundtrip::error(mock_nodes[2].local,new_avatar_pose)==0,"cleanup changed the new avatar pose");
+        dynamic_tick();
+        check(gimmd::player_session::mmd_phase.load()==0&&!gimmd::player_session::mmd_requested.load(),"swapped avatar restored but GUI remained busy");
+        gimmd::player_session::dynamic_session=false;
+        mock_multi_fixture();mp::tick(1000);
+        mock_nodes[0].children[0]=&mock_nodes[2];mock_nodes[0].count=1;
+        mock_nodes[2].active=true;
+        mp::tick(1040);
+        check(!mp::done.load()&&mp::dirty.load()&&!std::strcmp(gimmd::player_session::restore_detail.load(),"original-model"),
+              "missing original avatar was silently marked restored");
+        mock_nodes[0].count=2;mock_nodes[0].children[1]=&mock_nodes[1];mock_nodes[1].active=false;
+        mp::tick(1080);
+        check(mp::done.load()&&mock_lease_enabled&&!gimmd::player_session::restore_pending_since.load(),
+              "returning original avatar did not clear recovery");
         for (unsigned i = 3; i < 13; ++i) check(mock_nodes[i].local.w == 1, "partial batch baseline not restored");
         mock_multi_fixture(); mock_nodes[12].native = &mock_nodes[13]; mp::tick(1000);
         check(mp::done.load() && !mp::setter_calls.load() && hierarchy::animator_lease::restored,
@@ -1627,6 +1651,13 @@ int wmain(int argc,wchar_t** argv) {
         mock_nodes[10].position={2,3,4};mock_nodes[10].local={0,0,.70710678f,.70710678f};
         check(rp::initialize()&&mock_nodes[10].local.w==1&&rm::error(mock_nodes[10].position,{.1f,.2f,.3f})<.00001f,"reference initialization retained idle pose");
         hierarchy::playback::ResolutionBatch reference_batch{};
+        mock_nodes[10].native=nullptr;
+        for(unsigned i=0;i<10;++i){
+            reference_batch={};
+            if(rp::restore(&reference_batch))throw std::runtime_error("missing reference bone accepted for restoration");
+        }
+        check(!rp::bones[0].attempts&&rp::bones[0].dirty,"missing reference bone exhausted its write retries");
+        mock_nodes[10].native=&mock_nodes[10];reference_batch={};
         check(rp::restore(&reference_batch)&&rm::error(mock_nodes[10].position,{2,3,4})<.00001f&&std::abs(mock_nodes[10].local.z-.70710678f)<.00001f,"reference pose overwrote rollback snapshot");
         rp::initialized=false;mock_nodes[10].position={4,5,6};mock_nodes[10].local={0,.70710678f,0,.70710678f};
         check(rp::initialize()&&mock_nodes[10].local.w==1&&rm::error(mock_nodes[10].position,{.1f,.2f,.3f})<.00001f,"different idle poses produced different initial skeletons");

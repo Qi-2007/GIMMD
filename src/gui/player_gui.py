@@ -25,6 +25,14 @@ def actor_choices():
     return {labels.get(role['selector'],role['selector']):role['selector'] for role in roles if role['selector']!='Nahida_Show01'}
 ACTOR_CHOICES=actor_choices()
 
+def recovery_message(status):
+    if not status.get('restoreDelayed'):
+        return '正在恢复游戏动画…'
+    if status.get('restoreDetail')=='original-model':
+        return '暂时找不到播放时的角色模型。请切回原角色；若仍未恢复，请退出会话并重启游戏。'
+    stage={'physics':'衣物物理','face':'表情','pose':'骨骼姿态','animator':'动画组件'}.get(status.get('restoreDetail'),'游戏动画')
+    return f'原角色的{stage}尚未恢复，正在重试。若切回原角色后仍无变化，请退出会话并重启游戏。'
+
 
 class Studio:
     def __init__(self, root, test=False):
@@ -281,7 +289,7 @@ class Studio:
         try:
             if not self.controller: raise ValueError('请先开始或连接会话')
             if self.controller.status and self.controller.status.get('dynamicSession'):
-                if operation=='play' and self.controller.status.get('mmdPhase')==4: raise ValueError('正在恢复游戏动画，请稍候再播放')
+                if operation=='play' and self.controller.status.get('mmdPhase')==4: raise ValueError(recovery_message(self.controller.status))
                 if operation=='stop': operation='restore'
                 if operation=='camera-on': self.controller.prepare_camera(Path(self.camera.get()) if self.camera.get().strip() and not self.camera_manual.get() else None)
                 if operation=='play' and self.controller.status.get('mmdPhase') not in (1,2):
@@ -355,8 +363,8 @@ class Studio:
             states = ['等待可用角色场景（可停止）', '播放中', '已暂停', '播放结束']
             if status.get('dynamicSession') and status.get('mmdPhase')==0: states[0]='会话待命：可播放 MMD、开启相机或修改 UID'
             if status.get('dynamicSession') and status.get('mmdPhase')==3: states[0]='动作载入或绑定失败，可修正素材后重试'
-            if status.get('dynamicSession') and status.get('mmdPhase')==4: states=['正在恢复游戏动画…']*4
-            if status.get('holdingEnd'): states[2 if status.get('dynamicSession') else 3]='末帧保持中；恢复游戏动画后可继续使用会话' if status.get('dynamicSession') else '末帧保持中，点击停止并恢复结束'
+            if status.get('dynamicSession') and status.get('mmdPhase')==4: states=[recovery_message(status)]*4
+            elif status.get('holdingEnd'): states[2 if status.get('dynamicSession') else 3]='末帧保持中；恢复游戏动画后可继续使用会话' if status.get('dynamicSession') else '末帧保持中，点击停止并恢复结束'
             self.state.set('会话已结束' if status['closed'] else states[status['state']] if self.controller.fresh else '会话状态已过期，控制已停用')
         if status and self.controller.fresh and not status['closed']:
             music={1:'等待音乐接口',2:'音乐分类已暂停（场景覆盖待确认）',3:'音乐接口暂不可用；可在游戏设置中将音乐音量设为 0',5:'音乐接口异常'}.get(status.get('bgmState'))

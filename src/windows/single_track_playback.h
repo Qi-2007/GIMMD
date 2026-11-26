@@ -197,8 +197,15 @@ static void* resolve_steps(bool* active, const Step* steps, unsigned length) {
 }
 static void* resolve_path(bool* active, unsigned length) { return resolve_steps(active, path, length); }
 static void* resolve(bool* active) { return resolve_path(active, path_size); }
-static void* resolve_model(bool* active) { return model_path_size ? resolve_path(active, model_path_size) : nullptr; }
 #include "batch_resolver.h"
+static void* resolve_model(bool* active) {
+    if(!model_path_size)return nullptr;
+    if(multi_mode&&stop_requested.load()){
+        ResolutionBatch batch{};batch.restoring=true;
+        return resolve_batch_steps(&batch,active,path,model_path_size);
+    }
+    return resolve_path(active,model_path_size);
+}
 static bool read_local(void* bone, Quat* q) {
     __try { rotation_local(q, bone); return unit_quat(*q); }
     __except (EXCEPTION_EXECUTE_HANDLER) { result.exception = GetExceptionCode(); return false; }

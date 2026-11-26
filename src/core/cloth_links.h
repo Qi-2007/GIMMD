@@ -26,21 +26,30 @@ inline float rear_support_radius(float rest_radius,float parent_expansion,float 
 }
 inline std::wstring_view skirt_strip(std::wstring_view name) {
     if(!name.empty()&&name.front()==L'+')name.remove_prefix(1);
-    for(const std::wstring_view prefix:{L"SkirtF CF ",L"SkirtF L ",L"SkirtF R ",L"SkirtS L ",L"SkirtS R ",L"SkirtB L ",L"SkirtB R "})
+    for(const std::wstring_view prefix:{L"SkirtF CF ",L"SkirtF L ",L"SkirtF R ",L"SkirtS L ",L"SkirtS R ",L"SkirtB L ",L"SkirtB R ",L"SkirtB CB "})
         if(name.substr(0,prefix.size())==prefix)return prefix;
     return {};
 }
 // A missing strip must be a single, wholly unowned chain. A native array
 // can start at B02, so checking ownership of the root alone is insufficient.
-template<class Path,class Particle>
-inline unsigned missing_skirt_chain(const Path* paths,unsigned count,unsigned root,
-                                    const Particle* particles,unsigned particle_count,unsigned (&chain)[12]) {
-    const auto strip=skirt_strip(paths[root].name);
-    const int parent=paths[root].parent_node;
-    if(strip.empty()||(parent>=0&&!skirt_strip(paths[parent].name).empty()))return 0;
+inline std::wstring_view hair_strip(std::wstring_view name){
+    if(name.starts_with(L"+"))name.remove_prefix(1);
+    const auto space=name.find(L' ');
+    const auto type=name.substr(0,space);
+    if(type!=L"Hair"&&type!=L"HairF"&&type!=L"HairS"&&type!=L"HairB")return {};
+    // Include side and strand designator, excluding only the joint number.
+    const auto last=name.find_last_not_of(L"0123456789");
+    if(space==name.npos||last<=space||last+1>=name.size())return {};
+    return name.substr(0,last+1);
+}
+template<class Path,class Particle,class Strip>
+inline unsigned unowned_chain(const Path* paths,unsigned count,unsigned root,const Particle* particles,
+                              unsigned particle_count,unsigned (&chain)[12],Strip strip_of) {
+    const auto strip=strip_of(paths[root].name);
+    if(strip.empty())return 0;
     unsigned current=root,length=0;
     for(;;){
-        if(length==12||skirt_strip(paths[current].name)!=strip)return 0;
+        if(length==12||strip_of(paths[current].name)!=strip)return 0;
         for(unsigned p=0;p<particle_count;++p)
             if(particles[p].real&&particles[p].path==current)return 0;
         chain[length++]=current;
@@ -52,10 +61,48 @@ inline unsigned missing_skirt_chain(const Path* paths,unsigned count,unsigned ro
         if(next<0)break;
         current=unsigned(next);
     }
-    if(length>=3&&strip.starts_with(L"SkirtF "))return length;
+    return length;
+}
+template<class Path,class Particle>
+inline unsigned missing_hair_chain(const Path* paths,unsigned count,unsigned root,const Particle* particles,
+                                   unsigned particle_count,unsigned (&chain)[12],bool pin_braid){
+    const int anchor=paths[root].parent_node;
+    if(anchor<0||std::wstring_view(paths[anchor].name)!=L"Bip001 Head")return 0;
+    if(pin_braid&&hair_strip(paths[root].name)==L"HairB CB A")return 0;
+    return unowned_chain(paths,count,root,particles,particle_count,chain,hair_strip);
+}
+struct StrandRoots {unsigned hair=0,skirt=0;};
+template<class Path,class Particle>
+inline StrandRoots classify_strands(const Path* paths,Particle* particles,unsigned count,bool pin_braid){
+    StrandRoots roots{};
+    for(unsigned i=0;i<count;++i){
+        auto& p=particles[i];
+        const auto strand=p.real?hair_strip(paths[p.path].name):std::wstring_view{};
+        p.hair=!strand.empty();
+        if(p.drape_depth||(pin_braid&&strand==L"HairB CB A"))continue;
+        if(p.parent_global<0){
+            if(!p.hair&&!p.skirt)continue;
+            p.strand_depth=1;
+            if(p.hair)++roots.hair;else ++roots.skirt;
+        }else{
+            const auto& ancestor=particles[p.parent_global];
+            if(!ancestor.strand_depth)continue;
+            if(p.real&&((!p.hair&&!p.skirt)||ancestor.hair!=p.hair))continue;
+            p.hair=ancestor.hair;p.strand_depth=ancestor.strand_depth+1;
+        }
+    }
+    return roots;
+}
+template<class Path,class Particle>
+inline unsigned missing_skirt_chain(const Path* paths,unsigned count,unsigned root,
+                                    const Particle* particles,unsigned particle_count,unsigned (&chain)[12]) {
+    const int parent=paths[root].parent_node;
+    if(parent>=0&&!skirt_strip(paths[parent].name).empty())return 0;
+    const unsigned length=unowned_chain(paths,count,root,particles,particle_count,chain,skirt_strip);
+    if(length>=3&&skirt_strip(paths[root].name).starts_with(L"SkirtF "))return length;
     // Two-bone panels such as Collei's have no separate hem joint. Their
     // terminal rotation is driven by the solver's existing virtual tip.
-    if(length!=2||parent<0)return 0;
+    if(length<2||parent<0)return 0;
     const std::wstring_view attachment=paths[parent].name;
     return attachment==L"Bip001 Spine"||attachment==L"Bip001 Spine1"||attachment==L"Bip001 Pelvis"?length:0;
 }

@@ -35,6 +35,13 @@ inline bool uid_snapshot(char (&out)[257],bool* enabled) {
 inline bool dynamic_session=false;
 inline std::atomic<bool> exit_requested{false},mmd_requested{false},rearm_pending{false},camera_requested{false};
 inline std::atomic<unsigned> mmd_phase{0};
+inline std::atomic<ULONGLONG> restore_pending_since{0};
+inline std::atomic<const char*> restore_detail{""};
+inline void recovery_status(const char* detail) {
+    restore_detail.store(detail);
+    if(!*detail)restore_pending_since.store(0);
+    else if(!restore_pending_since.load())restore_pending_since.store(GetTickCount64());
+}
 inline std::atomic<uint64_t> camera_frame{0};
 inline bool hold_at_end=false;
 inline std::atomic<bool> holding_end{false};
@@ -119,6 +126,7 @@ inline void initialize(const std::filesystem::path& path) {
     audio_error = 0; max_audio_offset_ms = 0; audio_epoch = UINT64_MAX; audio_state = PlaybackState::Ready;
     if (!Enabled) return;
     active = true;
+    recovery_status("");
     dynamic_session=std::filesystem::exists(directory/L"dynamic-session.flag");
     camera_frame.store(0); exit_requested.store(false); mmd_requested.store(false); rearm_pending.store(false); camera_requested.store(false); mmd_phase.store(0);
     hold_at_end=dynamic_session||std::filesystem::exists(directory/L"hold-end.flag"); holding_end.store(false);
@@ -144,10 +152,14 @@ inline void initialize(const std::filesystem::path& path) {
 inline void write_status() {
     if (!Enabled) return;
     const auto f = unpack_player_frame(frame.load());
+    const auto since=restore_pending_since.load();
+    const bool delayed=since&&GetTickCount64()-since>=2000;
     const auto temporary=directory / L"player.status.tmp";
     std::ofstream out(temporary, std::ios::trunc);
     out << "{\"schemaVersion\":2,\"sessionToken\":" << session_token << ",\"closed\":" << (closed ? "true":"false")
         << ",\"dynamicSession\":" << (dynamic_session ? "true":"false") << ",\"mmdPhase\":" << mmd_phase.load()
+      << ",\"restoreDetail\":\"" << restore_detail.load() << "\""
+      << ",\"restoreDelayed\":" << (delayed?"true":"false")
         << ",\"cameraActive\":" << (camera_requested.load() ? "true":"false")
         << ",\"holdAtEnd\":" << (hold_at_end ? "true":"false") << ",\"holdingEnd\":" << (holding_end.load() ? "true":"false")
         << ",\"durationSeconds\":" << duration_seconds << ",\"loop\":" << (loop_enabled.load() ? "true":"false")

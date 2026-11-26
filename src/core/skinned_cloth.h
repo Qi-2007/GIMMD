@@ -13,6 +13,30 @@ inline bc::Vec predict_tip(bc::Vec current,bc::Vec previous,bc::Vec target,float
     return bc::add(bc::add(current,velocity),bc::add({0,-.0004f,0},spring));
 }
 struct Frame {bc::Vec axis[3]{{1,0,0},{0,1,0},{0,0,1}},position{};};
+// Follow the fitted shape with a damped spring. Limit free swing before the
+// contact solve so a raised thigh can still push the skirt farther outward.
+inline bc::Vec predict_strand(bc::Vec current,bc::Vec previous,bc::Vec anchor,bc::Vec rest,
+                              float span,unsigned depth,bool hair,float step,float gravity_scale=1.f){
+    if(span<1e-6f)return anchor;
+    const float flexibility=float(std::min(depth,4u));
+    const auto target=bc::add(anchor,rest);
+    auto velocity=bc::scale(bc::sub(current,previous),std::exp(-(hair?9.f:13.f)*step));
+    const float speed=bc::length(velocity);
+    if(speed>span*.5f)velocity=bc::scale(velocity,span*.5f/speed);
+    const float stiffness=(hair?105.f:170.f)/(1.f+.18f*flexibility);
+    const auto force=bc::add(bc::scale(bc::sub(target,current),stiffness),{0,-span*(hair?12.f:5.f)*gravity_scale,0});
+    auto point=bc::add(current,bc::add(velocity,bc::scale(force,step*step)));
+    bc::length_constraint(anchor,span,point,rest);
+    auto direction=bc::sub(point,anchor);
+    bc::limit_direction(rest,direction,(hair?.30f:.13f)+(hair?.055f:.04f)*flexibility);
+    return bc::add(anchor,direction);
+}
+// The headband supports the ribbon at rest. Cap the tip's deflection
+// about its authored direction even after contacts or a fast head turn.
+inline bc::Vec ear_tip_direction(bc::Vec rest,bc::Vec direction){
+    bc::limit_direction(rest,direction,.20943951f); // 12 degrees
+    return direction;
+}
 // Free shoulder ribbons retain the attachment's shape near the seam and
 // progressively yield to world gravity toward the tip.
 inline bc::Vec predict_drape(bc::Vec current,bc::Vec previous,bc::Vec anchor,
@@ -33,10 +57,11 @@ struct AttachmentSwing {
     bool initialized=false;
     template<unsigned N>
     bc::Vec advance(bc::Vec anchor,bc::Vec rest,float max_angle,float dt,
-                    const bc::Capsule (&body)[N],const float (&radii)[N]){
+                    const bc::Capsule (&body)[N],const float (&radii)[N],bool head_ornament=false){
         const float span=bc::length(rest);
         if(!initialized){previous=current=bc::add(anchor,rest);initialized=true;}
-        auto point=predict_drape(current,previous,anchor,rest,span,1,dt);
+        auto point=head_ornament?predict_strand(current,previous,anchor,rest,span,1,true,dt)
+                                :predict_drape(current,previous,anchor,rest,span,1,dt);
         auto history=current;
         for(unsigned i=0;i<N;++i)if(radii[i]>0)
             bc::project(body[i],radii[i],point,history,rest);
