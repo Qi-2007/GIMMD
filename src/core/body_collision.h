@@ -114,6 +114,25 @@ inline bool project_segment_outward(const Capsule& capsule,float radius,Vec anch
     previous=add(previous,scale(sub(old,original_old),1/pair.fraction));return true;
 }
 inline Vec radial(Vec origin,Vec unit_axis,Vec point){const auto delta=sub(point,origin);return sub(delta,scale(unit_axis,dot(delta,unit_axis)));}
+// Maximum rise relative to the seam, allowing the fitted rest shape and
+// enough clearance over either thigh when the character raises a knee.
+inline float flap_height_limit(Vec anchor,Vec up,float rest_height,const Capsule& left,const Capsule& right,float padding){
+    const auto top=[&](const Capsule& thigh){
+        return std::max(dot(sub(thigh.a,anchor),up),dot(sub(thigh.b,anchor),up))+thigh.radius+padding;
+    };
+    return std::max({rest_height,top(left),top(right)});
+}
+inline Vec limit_flap_height(Vec direction,Vec up,float ceiling,Vec outward){
+    const float height=dot(direction,up);
+    if(height<=ceiling)return direction;
+    const float span=length(direction);
+    const float y=std::max(-span,ceiling);
+    auto lateral=radial({},up,direction);
+    if(length(lateral)<1e-6f)lateral=radial({},up,outward);
+    const float width=length(lateral);
+    if(width<1e-6f)return direction;
+    return add(scale(up,y),scale(lateral,std::sqrt(std::max(0.f,span*span-y*y))/width));
+}
 // A one-sided silhouette constraint: preserve the fitted skirt's opening while
 // permitting outward motion. It does not rigidly pin the particle to its rest pose.
 inline bool support_radius(Vec origin,Vec unit_axis,float minimum,Vec fallback,Vec& point,Vec& previous) {

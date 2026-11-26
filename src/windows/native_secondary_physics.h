@@ -24,6 +24,8 @@ struct Particle {uintptr_t token=0,bone=0;unsigned path=0;bool real=false;int pa
     int short_panel_upper=-1;
     unsigned drape_depth=0; // native root is attached to the simulated upper joint
     unsigned strand_depth=0;
+    bool limit_front_height=false;
+    float rest_tip_height=0;
     gimmd::accessory_rig::EarLink ear_link=gimmd::accessory_rig::EarLink::None;
     contact::Vec ear_rest_local{};
     bool hair=false;
@@ -71,7 +73,7 @@ struct ClothArch {unsigned center=0,left=0,right=0;float rest=0;};
 struct FrontSeam {
     bool bound=false,applied=false;
     unsigned bone[4]{},tip[2]{},upper_index[2]{};
-    float shared_root_target=0;
+    float shared_root_target=0,headroom=0;
     contact::Vec bind_local[3][4]{};
     float twist[4]{},max_twist=0,uncorrected_overlap=0,corrected_overlap=0;
     Quat before[4]{};
@@ -475,6 +477,7 @@ static bool upper_skirt_contacts(void* model,void* const* bones,const contact::C
             const float response_ms=settings.rear_response_ms+(settings.front_response_ms-settings.rear_response_ms)*front;
             upper.response=1-std::exp(-float(gimmd::secondary_physics::Clock::Step)/(response_ms*.001f));
             for(unsigned c=0;c<BodyCapsules;++c){
+                if(!gimmd::physics_controls::skirt_capsule_enabled(settings,c))continue;
                 const auto pair=contact::closest_segment(anchor,original,capsules[c],.05f);
                 const float radius=capsules[c].radius+(c>=6?upper.padding:.002f);
                 upper.radius[c]=std::min(radius,std::max(0.0f,contact::distance(capsules[c],original)-.002f));
@@ -537,6 +540,11 @@ static bool upper_skirt_contacts(void* model,void* const* bones,const contact::C
             direction=fit_front_strip(anchor,contact::sub(trial_tip,anchor),strip_width,capsules);
             contact::limit_direction(reference,direction,upper.angle_limit);
         }
+        float height_limit=0;
+        if(upper.mobile_root){
+            height_limit=contact::flap_height_limit(anchor,s.hip_up,contact::dot(reference,s.hip_up),capsules[6],capsules[8],upper.padding)+s.front_seam.headroom;
+            direction=contact::limit_flap_height(direction,s.hip_up,height_limit,outward_unit);
+        }
         Quat world{};hierarchy::rotation_world(&world,bone);if(!hierarchy::unit_quat(world))return false;
         const auto delta=ik::from_to({reference.x,reference.y,reference.z},{direction.x,direction.y,direction.z});
         const auto local_delta=rp::multiply(rp::multiply({-world.x,-world.y,-world.z,world.w},delta),{world.x,world.y,world.z,world.w});
@@ -559,6 +567,7 @@ static bool upper_skirt_contacts(void* model,void* const* bones,const contact::C
             // Measure the remaining overlap there, so offsets never accumulate.
             const float required=std::max(inner_clearance(actual,capsules),s.front_seam.shared_root_target);
             upper.root_lift=next_root_lift(upper,required,segment_length);
+            upper.root_lift=std::min(upper.root_lift,std::max(0.f,height_limit-contact::dot(contact::sub(actual,anchor),s.hip_up)));
         }
         else if(upper.front_neighbor>=0&&upper.angle_limit>0){
             // C21 lies between the lifted E21 and the back attachment.
@@ -625,6 +634,7 @@ static bool upper_skirt_contacts(void* model,void* const* bones,const contact::C
                     upper.mobile_root=!std::wcscmp(s.paths[0].name,L"Avatar_Loli_Catalyst_Nahida")&&
                         path.parent_node>=0&&!std::wcscmp(s.paths[path.parent_node].name,L"Bip001 Spine1")&&
                         (!std::wcscmp(path.name,L"+SkirtS L E21")||!std::wcscmp(path.name,L"+SkirtS R E21"));
+                    s.particles[p].limit_front_height=upper.mobile_root;
                 }
             }
         }
@@ -671,7 +681,9 @@ static bool calibrate_links(const contact::Capsule (&capsules)[BodyCapsules]) {
             const auto a=collision_frame.points[link.a],b=collision_frame.points[link.b];link.length=contact::length(contact::sub(b,a));
             if(link.length<.001f)return false;
             const bool rear=s.particles[p].fitted_rear||s.particles[nearest].fitted_rear;
-            for(unsigned c=0;c<skirt_capsule_count(rear);++c){const auto pair=contact::closest_segment(a,b,capsules[c]);
+            for(unsigned c=0;c<skirt_capsule_count(rear);++c){
+                if(!gimmd::physics_controls::skirt_capsule_enabled(s.settings,c))continue;
+                const auto pair=contact::closest_segment(a,b,capsules[c]);
                 link.radii[c]=std::min(capsules[c].radius+.008f,std::max(0.0f,contact::length(contact::sub(pair.point,pair.axis))-.002f));}}
     }
     for(unsigned p=0;p<s.particle_count;++p){if(branches[p]<0)continue;
@@ -1144,12 +1156,18 @@ static bool support_front_seam(void* const* bones,const contact::Capsule (&capsu
     const float neutral[4]{};
     seam.uncorrected_overlap=sc::front_overlap(pose,neutral,s.hip_up,capsules[6],capsules[8]);
     seam.corrected_overlap=sc::front_overlap(pose,seam.twist,s.hip_up,capsules[6],capsules[8]);
+    const contact::Vec tips[]={collision_frame.points[seam.tip[0]],collision_frame.points[seam.tip[1]]};
+    const auto panel_overlap=[&](float remove_lift){
+        return sc::front_panel_overlap(pose,seam.twist,tips,s.hip_up,capsules[6],capsules[8],remove_lift);
+    };
+    seam.headroom=sc::front_seam_headroom(panel_overlap(seam.headroom),capsules[6],capsules[8],
+        seam.headroom,float(gimmd::secondary_physics::Clock::Step));
     // Each modeled seam sample has half its weight on each flap. Remove
     // the translation already applied to obtain an absolute target for the
     // next fixed step, including when the current pose just clears the thigh.
     const float applied_lift=.5f*(s.upper_skirt[seam.upper_index[0]].root_lift+
                                   s.upper_skirt[seam.upper_index[1]].root_lift);
-    seam.shared_root_target=sc::front_overlap(pose,seam.twist,s.hip_up,capsules[6],capsules[8],applied_lift);
+    seam.shared_root_target=panel_overlap(applied_lift);
     for(unsigned b=0;b<4;++b){
         // Child world orientation is independently based on its pre-turn pose.
         // Turning the parent about the line to its child preserves that joint.
@@ -1223,9 +1241,13 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
             if(particle.skirt){const auto radial=contact::radial(s.hip_origin,s.hip_up,points[p]);particle.skirt_radius=contact::length(radial);
                 particle.skirt_right=contact::dot(radial,s.hip_right);particle.skirt_forward=contact::dot(radial,s.hip_forward);}
             if(parent_index>=0){particle.rest_direction=contact::sub(points[p],points[parent_index]);particle.rest_length=contact::length(particle.rest_direction);}
+            if(particle.limit_front_height)particle.rest_tip_height=contact::dot(contact::sub(points[p],s.hip_origin),s.hip_up);
             if(particle.ear_link!=EarLink::None&&!skin::inverse(head_frame,contact::add(head_frame.position,particle.rest_direction),particle.ear_rest_local))return false;
             const bool rear=particle.fitted_rear;
-            for(unsigned c=0;c<skirt_capsule_count(rear);++c){particle.normals[c]=contact::sub(points[p],contact::nearest(capsules[c],points[p]));
+            const bool skirt=particle.skirt||(!particle.real&&parent_index>=0&&s.particles[parent_index].skirt);
+            for(unsigned c=0;c<skirt_capsule_count(rear);++c){
+                if(skirt&&!gimmd::physics_controls::skirt_capsule_enabled(s.settings,c))continue;
+                particle.normals[c]=contact::sub(points[p],contact::nearest(capsules[c],points[p]));
                 // Preserve the model's fitted neutral pose; a coarse body proxy
                 // must not push clothing outward merely because it starts inside.
                 const float cloth_margin=(rear||particle.rear_skirt)?s.settings.rear_padding_cm*.01f:s.cloth_margin;
@@ -1240,7 +1262,9 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         const auto radial=contact::radial(s.hip_origin,s.hip_up,points[p]);particle.skirt_radius=contact::length(radial);
         particle.skirt_right=contact::dot(radial,s.hip_right);particle.skirt_forward=contact::dot(radial,s.hip_forward);
         if(parent_index>=0)particle.rest_direction=contact::sub(points[p],points[parent_index]);
-        for(unsigned c=0;c<skirt_capsule_count(particle.fitted_rear);++c){particle.normals[c]=contact::sub(points[p],contact::nearest(capsules[c],points[p]));
+        for(unsigned c=0;c<skirt_capsule_count(particle.fitted_rear);++c){
+            if(!gimmd::physics_controls::skirt_capsule_enabled(s.settings,c))continue;
+            particle.normals[c]=contact::sub(points[p],contact::nearest(capsules[c],points[p]));
             const float garment_margin=particle.rear_skirt?s.settings.rear_padding_cm*.01f:.015f;
             const float margin=c>=6?garment_margin:.002f;
             particle.radii[c]=std::min(capsules[c].radius+margin,std::max(0.0f,contact::length(particle.normals[c])-.002f));
@@ -1349,6 +1373,12 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         // Bound actual consecutive simulation steps as well as the native-pose
         // correction. A contact changing side must not snap the skirt back.
         if(particle.cape)direction=fit_cape(points[particle.parent_global],reference,direction,.78539816f,s.cape_ribbon_contacts);
+        if(particle.limit_front_height){
+            const auto pivot=points[particle.parent_global];
+            const float rest=particle.rest_tip_height-contact::dot(contact::sub(pivot,s.hip_origin),s.hip_up);
+            const float ceiling=contact::flap_height_limit(pivot,s.hip_up,rest,capsules[6],capsules[8],s.settings.front_padding_cm*.01f)+s.front_seam.headroom;
+            direction=contact::limit_flap_height(direction,s.hip_up,ceiling,s.hip_forward);
+        }
         if((particle.cloth||particle.drape_depth||particle.strand_depth)&&contact::limit_direction(particle.last_direction,direction,.17453293f))++s.temporal_limits;
         if(particle.ear_link==EarLink::FlexibleTip)direction=skin::ear_tip_direction(skin::vector(head_frame,particle.ear_rest_local),direction);
         const auto constrained=contact::add(points[particle.parent_global],direction);
@@ -1516,7 +1546,7 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
             auto& mount=s.mounts[i];mount.swing={};mount.cover_offset={};mount.offset_damping={};
         }
         for(auto& cover:s.shoulders){cover.front_piece_turn={};cover.seam_release=0;cover.turn_damping={};}
-        s.front_seam.applied=false;s.front_seam.shared_root_target=0;
+        s.front_seam.applied=false;s.front_seam.shared_root_target=0;s.front_seam.headroom=0;
         for(auto& panel:s.side_panels){panel.current={};panel.target={};}
         for(unsigned u=0;u<s.upper_count;++u)s.upper_skirt[u].short_shift=s.upper_skirt[u].short_target=0;
         for(float& angle:s.front_seam.twist)angle=0;
@@ -1644,6 +1674,7 @@ static void report(std::ostream& out) {
        <<",\"frontSeamBound\":"<<(s.front_seam.bound?"true":"false")<<",\"frontSeamMaxTwistDegrees\":"<<s.front_seam.max_twist*57.2957795
        <<",\"frontSeamEstimatedOverlapBefore\":"<<s.front_seam.uncorrected_overlap<<",\"frontSeamEstimatedOverlapAfter\":"<<s.front_seam.corrected_overlap
        <<",\"frontSeamRequestedRootLift\":"<<s.front_seam.shared_root_target
+       <<",\"frontSeamHeadroom\":"<<s.front_seam.headroom
        <<",\"sidePanelOverlapLR\":["<<s.side_panels[0].depth<<','<<s.side_panels[1].depth<<']'
        <<",\"sidePanelOffsetLR\":["<<contact::length(s.side_panels[0].current)<<','<<contact::length(s.side_panels[1].current)<<']'
        <<",\"sidePanelBoundLR\":["<<int(s.side_panels[0].bound)<<','<<int(s.side_panels[1].bound)<<']'
@@ -1702,6 +1733,7 @@ static void report(std::ostream& out) {
     out<<",\"settings\":{\"frontAngle\":"<<s.settings.front_angle<<",\"rearAngle\":"<<s.settings.rear_angle
        <<",\"frontPaddingCm\":"<<s.settings.front_padding_cm<<",\"rearPaddingCm\":"<<s.settings.rear_padding_cm
        <<",\"frontResponseMs\":"<<s.settings.front_response_ms<<",\"rearResponseMs\":"<<s.settings.rear_response_ms
+       <<",\"skirtArmCollision\":"<<(s.settings.skirt_arm_collision?"true":"false")
        <<",\"skirtSupportPercent\":"<<s.settings.support_percent<<"},\"upperSkirtProfiles\":[";
     for(unsigned i=0;i<s.upper_count;++i){const auto& upper=s.upper_skirt[i];out<<(i?",":"")<<"{\"name\":";
         hierarchy::json_string(out,s.paths[s.bones[upper.bone].path].name);

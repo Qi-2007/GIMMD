@@ -64,7 +64,8 @@ class Studio:
         self.camera_values=[tk.StringVar(value="0") for _ in range(7)]
         self.face_enabled=tk.BooleanVar(value=False)
         self.physics_enabled=tk.BooleanVar(value=False)
-        self.physics_values={key:tk.StringVar(value=str(value)) for key,value in PHYSICS_DEFAULTS.items()}
+        self.physics_values={key:tk.StringVar(value=str(PHYSICS_DEFAULTS[key])) for key in PHYSICS_RANGES}
+        self.physics_values['skirtArmCollision']=tk.BooleanVar(value=True)
         self.front_camera=tk.BooleanVar(value=True)
         self.pid = tk.StringVar(); self.position = tk.StringVar(value='0.000')
         self.state = tk.StringVar(value='选择动作和构建目录，或连接正在运行的会话。')
@@ -122,6 +123,7 @@ class Studio:
                 key=prefix+suffix; low,high=PHYSICS_RANGES[key]
                 ttk.Spinbox(settings_box,textvariable=self.physics_values[key],from_=low,to=high,increment=increment,width=13).grid(row=row,column=column,padx=8,pady=4,sticky='w')
         ttk.Label(physics_tab,text='角度越大，可抬起越多；余量越大，越早避开腿部；过渡时间越长，变化越缓和。侧面裙片自动在前后参数之间过渡。',wraplength=650).pack(anchor='w',pady=6)
+        ttk.Checkbutton(physics_tab,text='手臂与裙摆碰撞（含手腕）',variable=self.physics_values['skirtArmCollision']).pack(anchor='w')
         support_row=ttk.Frame(physics_tab);support_row.pack(anchor='w',pady=8)
         ttk.Label(support_row,text='裙形支撑（原始开口 %）').pack(side='left',padx=(0,12))
         ttk.Spinbox(support_row,textvariable=self.physics_values['skirtSupportPercent'],from_=0,to=100,increment=1,width=10).pack(side='left')
@@ -230,7 +232,8 @@ class Studio:
                 if len(candidates)==1: self.audio.set(str(candidates[0]))
 
     def physics_controls(self):
-        return validate_physics_controls({key:float(value.get()) for key,value in self.physics_values.items()})
+        return validate_physics_controls({**{key:float(self.physics_values[key].get()) for key in PHYSICS_RANGES},
+                                          'skirtArmCollision':self.physics_values['skirtArmCollision'].get()})
 
     def reset_physics_controls(self):
         for key,value in PHYSICS_DEFAULTS.items(): self.physics_values[key].set(str(value))

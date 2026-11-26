@@ -13,7 +13,7 @@ import time
 import uuid
 
 PHYSICS_DEFAULTS = {'frontAngle':24, 'rearAngle':10, 'frontPaddingCm':1.5, 'rearPaddingCm':.4,
-                    'frontResponseMs':60, 'rearResponseMs':160, 'skirtSupportPercent':95}
+                    'frontResponseMs':60, 'rearResponseMs':160, 'skirtSupportPercent':95, 'skirtArmCollision':True}
 PHYSICS_RANGES = {'frontAngle':(0,180), 'rearAngle':(0,180), 'frontPaddingCm':(0,5), 'rearPaddingCm':(0,5),
                   'frontResponseMs':(20,1000), 'rearResponseMs':(20,1000), 'skirtSupportPercent':(0,100)}
 
@@ -21,8 +21,9 @@ def validate_physics_controls(value=None):
     if value is None: return dict(PHYSICS_DEFAULTS)
     if not isinstance(value,dict) or set(value)-set(PHYSICS_DEFAULTS): raise ValueError('物理参数格式无效')
     settings={**PHYSICS_DEFAULTS,**value}
-    for key,number in settings.items():
-        low,high=PHYSICS_RANGES[key]
+    if type(settings['skirtArmCollision']) is not bool: raise ValueError('手臂与裙摆碰撞开关无效')
+    for key,(low,high) in PHYSICS_RANGES.items():
+        number=settings[key]
         if type(number) not in (int,float) or not math.isfinite(number) or not low<=number<=high:
             raise ValueError(f'物理参数 {key} 应在 {low}–{high} 之间')
     return settings
@@ -303,6 +304,8 @@ class Controller:
         manifest=json.loads((self.directory/'build-manifest.json').read_text(encoding='utf-8-sig'))
         if enabled and not manifest.get('secondaryPhysics'): raise ValueError('当前构建不支持动态物理，请选择物理实验构建')
         settings=validate_physics_controls(controls)
+        if enabled and not settings['skirtArmCollision'] and not manifest.get('skirtArmCollisionControl'):
+            raise ValueError('关闭手臂与裙摆碰撞需要使用新版物理构建重新连接会话')
         if enabled and controls is not None and not manifest.get('secondaryPhysicsControls'):
             raise ValueError('当前构建不支持物理参数调整，请使用新版物理构建重新连接会话')
         if enabled and not manifest.get('fullSkirtAngleRange'):
@@ -315,7 +318,9 @@ class Controller:
         flag=self.directory/'physics-enabled.flag'
         if enabled:
             if manifest.get('secondaryPhysicsControls'):
-                atomic_text(self.directory/'physics-controls.txt','GIMMD_PHYSICS_V1\n'+' '.join(format(settings[k],'.9g') for k in PHYSICS_DEFAULTS)+'\n')
+                values=' '.join(format(settings[k],'.9g') for k in PHYSICS_RANGES)
+                data='GIMMD_PHYSICS_V1\n'+values if settings['skirtArmCollision'] else 'GIMMD_PHYSICS_V2\n'+values+' 0'
+                atomic_text(self.directory/'physics-controls.txt',data+'\n')
             atomic_text(flag,'1')
         else: flag.unlink(missing_ok=True)
 

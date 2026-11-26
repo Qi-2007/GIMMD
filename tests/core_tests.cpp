@@ -436,8 +436,44 @@ int wmain(int argc, wchar_t** argv) {
             check(bc::project_outward(raised,raised.radius,flap,history,push)&&flap.y>.08f&&bc::distance(raised,flap)>=raised.radius,"front flap failed to lift above a horizontal thigh");
             check(bc::flap_contact_direction(outward,up,{{},{0,-1,0},.06f}).y==0,"standing thigh lifted the flap");
             gimmd::physics_controls::Settings settings;
+            // Nahida at 2.578 s: the left knee was almost level with the hip,
+            // while the virtual hem continued upwards above the thigh.
+            const bc::Capsule left{{-.0582f,.00143f,0},{-.0431f,.03133f,.3143f},.06323f};
+            const bc::Capsule right{{.0582f,-.00141f,0},{.0183f,-.1523f,.2749f},.06323f};
+            const bc::Vec pivot{-.1463f,.09f,.0882f},hem{-.07136f,.09385f,.05188f};
+            const float ceiling=bc::flap_height_limit(pivot,up,-.08f,left,right,.015f);
+            const auto limited_hem=bc::limit_flap_height(hem,up,ceiling,{0,0,1});
+            check(near(limited_hem.y+pivot.y,.10956f)&&near(bc::length(limited_hem),bc::length(hem)),"front hem flew above thigh clearance or stretched");
+            auto lifted=left;lifted.b.y+=.20f;
+            const auto free=bc::limit_flap_height(hem,up,bc::flap_height_limit(pivot,up,-.08f,lifted,right,.015f),{0,0,1});
+            check(near(bc::length(bc::sub(free,hem)),0),"raised knee lost front flap clearance");
+            // Reproduce the 2.451 s contact: the skirt bones clear the knee
+            // while the weighted fabric between them still intersects it.
+            namespace skin=gimmd::skinned_cloth;
+            skin::FrontPose seam_pose{};
+            const float untwisted[4]{};
+            float allowance=0;
+            for(unsigned frame=0;frame<90;++frame){
+                for(auto& origin:seam_pose.origin)origin={left.b.x,left.b.y+left.radius-.097f+allowance,left.b.z};
+                allowance=skin::front_seam_headroom(skin::front_overlap(seam_pose,untwisted,up,left,right,allowance),left,right,allowance,1.f/60);
+            }
+            check(allowance>.09f&&allowance<=1.5f*left.radius&&
+                skin::front_overlap(seam_pose,untwisted,up,left,right)<.004f,"seam remained buried or exceeded the bounded headroom");
+            for(auto& origin:seam_pose.origin)origin.x+=.4f;
+            for(unsigned frame=0;frame<90;++frame)allowance=skin::front_seam_headroom(skin::front_overlap(seam_pose,untwisted,up,left,right,allowance),left,right,allowance,1.f/60);
+            check(allowance<.0001f,"seam stayed lifted after clearing both thighs");
+            // Offset a clear centerline from the raised knee; the fabric
+            // between it and the measured left hem still crosses the thigh.
+            for(auto& origin:seam_pose.origin)origin={.07f,.01f,.28f};
+            const bc::Vec edges[]={{-.2218f,.0932f,.2453f},{.2978f,-.0205f,.0598f}};
+            check(skin::front_overlap(seam_pose,untwisted,up,left,right)==0&&
+                  skin::front_panel_overlap(seam_pose,untwisted,edges,up,left,right,0)>.01f,"off-center knee passed between front panel samples");
+            std::istringstream arms_off("GIMMD_PHYSICS_V2 24 10 1.5 .4 60 160 95 0");
+            check(gimmd::physics_controls::read(arms_off,settings),"skirt arm toggle refused");
+            for(unsigned c=0;c<13;++c)check(gimmd::physics_controls::skirt_capsule_enabled(settings,c)==(c<2||c>5),"incorrect skirt collision mask");
             std::istringstream extended("GIMMD_PHYSICS_V1 180 180 3 3 20 20 95");
             check(gimmd::physics_controls::read(extended,settings)&&near(settings.front_angle,180)&&near(settings.rear_angle,180),"full skirt angle range refused");
+            check(settings.skirt_arm_collision,"legacy physics settings lost arm contacts");
             std::istringstream valid("GIMMD_PHYSICS_V1\n25 9 1.6 .3 80 220 94\n");
             check(gimmd::physics_controls::read(valid,settings)&&near(settings.front_angle,25)&&near(settings.rear_response_ms,220)&&near(settings.support_percent,94),"custom physics controls were not read");
             for(const char* input:{"GIMMD_PHYSICS_V2 24 10 1.5 .4 60 160 95", "GIMMD_PHYSICS_V1 24 10", "GIMMD_PHYSICS_V1 181 10 1.5 .4 60 160 95","GIMMD_PHYSICS_V1 24 181 1.5 .4 60 160 95",

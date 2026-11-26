@@ -181,6 +181,31 @@ inline void support_front(const FrontPose& pose,bc::Vec up,const bc::Capsule& le
         angle[b]=chosen_upper;angle[b+1]=chosen_lower;
     }
 }
+// The weighted fabric between the two flaps can sit below both control
+// bones. Test its samples with the previous allowance removed so clearing
+// contact does not immediately lower it back through the knee.
+inline float front_panel_overlap(const FrontPose& pose,const float (&angle)[4],const bc::Vec (&tips)[2],
+                                bc::Vec up,const bc::Capsule& left,const bc::Capsule& right,float remove_lift){
+    float worst=0;
+    for(unsigned row=0;row<3;++row){
+        const auto center=bc::sub(pose.sample(row,angle),bc::scale(up,remove_lift));
+        worst=std::max({worst,bc::inner_flap_lift(center,center,up,left),bc::inner_flap_lift(center,center,up,right)});
+        for(unsigned side=0;side<2;++side){
+            const auto edge=bc::add(tips[side],bc::scale(bc::sub(pose.origin[2*side+1],tips[side]),.5f*float(row)));
+            const auto span=bc::sub(bc::sub(edge,bc::scale(up,remove_lift)),center);
+            for(unsigned col=1;col<=3;++col){
+                const auto p=bc::add(center,bc::scale(span,.25f*float(col)));
+                worst=std::max({worst,bc::inner_flap_lift(p,p,up,left),bc::inner_flap_lift(p,p,up,right)});
+            }
+        }
+    }
+    return worst;
+}
+inline float front_seam_headroom(float required,const bc::Capsule& left,const bc::Capsule& right,float previous,float step){
+    const float target=std::min(required,1.5f*std::max(left.radius,right.radius));
+    const float response=1-std::exp(-step/(target>previous?.06f:.16f));
+    return previous+(target-previous)*response;
+}
 inline bc::Vec vector(const Frame& f,bc::Vec p){return bc::add(bc::add(bc::scale(f.axis[0],p.x),bc::scale(f.axis[1],p.y)),bc::scale(f.axis[2],p.z));}
 inline bc::Vec point(const Frame& f,bc::Vec p){return bc::add(f.position,vector(f,p));}
 inline bool inverse(const Frame& f,bc::Vec p,bc::Vec& local){
