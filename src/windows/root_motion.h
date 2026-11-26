@@ -9,7 +9,9 @@ static Setter set;
 static bool verified = false, bound = false, captured = false, dirty = false, restored = false;
 static unsigned writes = 0, calls = 0, retained = 0, overwrites = 0, attempts = 0;
 static double maximum_offset = 0;
+static float motion_scale=gimmd::fk_profile::RootMotionScale;
 static bool waist_translation=false;
+static bool torso_translation=false;
 static unsigned yaw_samples=0; static float maximum_yaw_degrees=0;
 static float restore_error = 0;
 static const char* status = "disabled";
@@ -22,7 +24,9 @@ static Quat root_rotation{0,0,0,1};
 static std::vector<vmd::BoneKey> controls[3];
 static void reset() {
     bound = captured = dirty = restored = false; writes = calls = retained = overwrites = attempts = 0;
+    motion_scale=gimmd::fk_profile::RootMotionScale;
     waist_translation=false;
+    torso_translation=false;
     yaw_samples=0; maximum_yaw_degrees=0;
     maximum_offset = 0; restore_error = 0; root_length = body_length = 0;
     baseline = applied = pending = source_zero = body_position = {}; body_scale = {1,1,1}; body_rotation = {0,0,0,1};
@@ -61,7 +65,11 @@ static bool prepare(const vmd::Motion& motion) {
             status = i==1 ? "center-pitch-roll-unsupported":"rotated-master-or-groove-unsupported"; return false;
         }
     }
-    if (controls[1].empty()) {
+    if (const auto* baked=gimmd::root_controls::baked_torso_translation(motion)) {
+        controls[1]=*baked;
+        for(auto& key:controls[1])key.rotation={};
+        torso_translation=true;
+    } else if (controls[1].empty()) {
         const auto waist=motion.bones.find("\x8d\x98");
         if (waist!=motion.bones.end()&&!motion.bones.contains(gimmd::motion_profile::Mappings[0].cp932)) {
             controls[1]=waist->second; waist_translation=true;
@@ -112,7 +120,7 @@ static bool preflight(ResolutionBatch* batch,double frame,double blend) {
         status = "visual-root-preflight-refused"; return false;
     }
     if (leg_mode) {
-        Vec root_scale{}; const auto& reference=gimmd::fk_profile::AvatarReference[1];
+        Vec root_scale{}; const auto& reference=leg_reference[1];
         if (!read(get_scale,root,&root_scale)||error(root_scale,{reference.scale[0],reference.scale[1],reference.scale[2]})>0.00002f) {
             status="visual-root-reference-scale-mismatch"; return false;
         }
@@ -122,7 +130,7 @@ static bool preflight(ResolutionBatch* batch,double frame,double blend) {
         else { ++overwrites; status = "visual-root-external-write"; return false; }
     }
     if (!captured) { baseline = current; root_rotation=root_now; captured = true; }
-    auto delta = gimmd::root_translation::offset(source,source_zero,gimmd::fk_profile::RootMotionScale,
+    auto delta = gimmd::root_translation::offset(source,source_zero,motion_scale,
         {body_rotation.x,body_rotation.y,body_rotation.z,body_rotation.w},body_scale);
     pending = {baseline.x+delta.x*static_cast<float>(blend),baseline.y+delta.y*static_cast<float>(blend),baseline.z+delta.z*static_cast<float>(blend)};
     return finite(pending);
@@ -147,9 +155,10 @@ static bool restore(ResolutionBatch* batch) {
 }
 static void report(std::ostream& out) {
     out << "{\"enabled\":" << (root_mode ? "true" : "false") << ",\"status\":\"" << status << "\",\"visualRootOnly\":true"
-        << ",\"centerRotationPivot\":\"pelvis-approximation-without-source-pmx\",\"centerYawAppliedToPelvis\":true,\"sourceFrameZeroAnchored\":true,\"motionScale\":" << gimmd::fk_profile::RootMotionScale
+        << ",\"centerRotationPivot\":\"pelvis-approximation-without-source-pmx\",\"centerYawAppliedToPelvis\":true,\"sourceFrameZeroAnchored\":true,\"motionScale\":" << motion_scale
         << ",\"writeCount\":" << writes << ",\"setterCalls\":" << calls << ",\"retainedChecks\":" << retained << ",\"overwrites\":" << overwrites
         << ",\"bakedWaistTranslation\":" << (waist_translation ? "true":"false")
+        << ",\"bakedTorsoTranslation\":" << (torso_translation ? "true":"false")
         << ",\"centerYawSamples\":" << yaw_samples << ",\"maximumCenterYawDegrees\":" << maximum_yaw_degrees
         << ",\"maximumOffsetLocalUnits\":" << maximum_offset << ",\"restored\":" << (restored ? "true" : "false")
         << ",\"cleanupPending\":" << (dirty ? "true" : "false") << ",\"restoreAttempts\":" << attempts << ",\"restoreComponentError\":" << restore_error << '}';

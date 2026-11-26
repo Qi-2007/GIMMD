@@ -53,6 +53,7 @@ int wmain(int argc, wchar_t** argv) {
             << ",\n  \"zeroQuaternions\": " << motion.zero_quaternions
             << ",\n  \"rootControlCompatibility\": \"" << root_compatibility << "\""
             << ",\n  \"centerYawRequired\": " << (center_yaw_required ? "true":"false")
+            << ",\n  \"bakedTorsoTranslation\": " << (gimmd::root_controls::baked_torso_translation(motion)?"true":"false")
             << ",\n  \"sampleSeconds\": " << std::setprecision(12) << time
             << ",\n  \"bones\": [";
         bool first = true;

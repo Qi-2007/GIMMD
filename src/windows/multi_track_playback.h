@@ -15,6 +15,7 @@ struct Track {
 static Track tracks[Capacity];
 static gimmd::fk_retarget::Binding bindings[Capacity]{};
 static bool adaptive_reference=false;
+static auto leg_reference=std::to_array(gimmd::fk_profile::AvatarReference);
 static unsigned source_used = 0;
 static bool parallel_torso=false;
 #include "root_motion.h"
@@ -116,12 +117,14 @@ static bool bind(int actor) {
             for (unsigned n = 0; n < 4; ++n) if (std::abs(actual[4+n]-expected.rotation[n]) > 0.00002f) return false;
         }
     }
+    leg_reference=std::to_array(gimmd::fk_profile::AvatarReference);
+    int leg_links[gimmd::leg_pose::Count];
+    std::fill_n(leg_links,std::size(leg_links),-1);
     if(adaptive_reference) {
         namespace bp=animator_observer::bind_pose;
         state="character-reference-unavailable";
         if(std::strcmp(bp::avatar_rest_status,"avatar-local-reference-observed")||!bp::avatar_rest_count)return false;
-        // Fixed male IK geometry must not be used for a different character.
-        leg_mode=false;toe_mode=false;
+
     }
     for (unsigned i = 0; i < TrackCount; ++i) {
         auto& track = tracks[i];
@@ -144,6 +147,23 @@ static bool bind(int actor) {
             const auto* q=bp::avatar_local[ref]+4;
             Quat rest{q[0],q[1],q[2],q[3]};
             if(!unit_quat(rest)){state="character-reference-rotation-invalid";return false;}
+            if(leg_mode&&(i==0||(i>=10&&i<=13)||(i>=33&&i<=36))){
+                // Match the two foot chains and their common pelvis/root ancestors.
+                int source=ref;
+                for(int slot=gimmd::fk_profile::AvatarIndices[i];slot>=0;slot=leg_reference[slot].parent){
+                    if(source<0||unsigned(source)>=bp::avatar_rest_count||(leg_links[slot]>=0&&leg_links[slot]!=source)){
+                        leg_mode=false;toe_mode=false;
+                        leg_playback::status="fk-only-character-leg-hierarchy-mismatch";break;
+                    }
+                    leg_links[slot]=source;
+                    const auto* trs=bp::avatar_local[source];auto& target=leg_reference[slot];
+                    std::copy_n(trs,3,target.position);std::copy_n(trs+4,4,target.rotation);std::copy_n(trs+8,3,target.scale);
+                    source=bp::avatar_parents[source];
+                }
+                if(leg_mode&&source>=0){
+                    leg_mode=false;toe_mode=false;leg_playback::status="fk-only-character-leg-root-mismatch";
+                }
+            }
             bindings[track.mapping_index].rest={rest.x,rest.y,rest.z,rest.w};
         }
 
@@ -161,6 +181,13 @@ static bool bind(int actor) {
         }
         track.length = length;
         for (unsigned n = 0; n < length; ++n) track.steps[n] = reverse[length - n - 1];
+    }
+    leg_playback::geometry.reference=leg_reference.data();
+    if(adaptive_reference&&leg_mode&&(!leg_playback::foot_keys[0].empty()||!leg_playback::foot_keys[1].empty())){
+        root_motion::motion_scale=gimmd::leg_pose::character_motion_scale(leg_playback::geometry);
+        if(!std::isfinite(root_motion::motion_scale)||root_motion::motion_scale<=0){
+            state="invalid-character-leg-length";return false;
+        }
     }
     if (!root_motion::bind(model_node)) { state = "root-motion-binding-refused"; return false; }
     if (!reference_pose::bind(model_node)) { state="reference-pose-binding-refused";return false; }

@@ -8,7 +8,7 @@ using Quat=ik::Quat;
 constexpr unsigned Count=std::size(fk_profile::AvatarReference);
 constexpr unsigned Hip[2]={10,33}, Knee[2]={11,34}, Foot[2]={12,35};
 constexpr unsigned Toe[2]={13,36};
-struct Geometry { bool active[Count]{}; Vec position[Count]{},scale[Count]{}; };
+struct Geometry { const fk_profile::Reference* reference=fk_profile::AvatarReference; bool active[Count]{}; Vec position[Count]{},scale[Count]{}; };
 struct Rig {
     Quat local[Count]{};
     ik::Transform world[Count]{};
@@ -17,20 +17,37 @@ struct Rig {
     void reset(const Quat* rotations,Vec delta,const Quat* root_override=nullptr,const Geometry* measured=nullptr) {
         geometry=measured;
         root_delta=delta;
-        for (unsigned i=0;i<Count;++i) { const auto& r=fk_profile::AvatarReference[i]; local[i]={r.rotation[0],r.rotation[1],r.rotation[2],r.rotation[3]}; }
+        for (unsigned i=0;i<Count;++i) { const auto& r=(geometry?geometry->reference:fk_profile::AvatarReference)[i]; local[i]={r.rotation[0],r.rotation[1],r.rotation[2],r.rotation[3]}; }
         if (rotations) for (unsigned i=0;i<std::size(fk_profile::AvatarIndices);++i) local[fk_profile::AvatarIndices[i]]=rotations[i];
         if (root_override) local[1]=*root_override;
         update();
     }
     void update() {
         for (unsigned i=0;i<Count;++i) {
-            const auto& r=fk_profile::AvatarReference[i]; Vec p{r.position[0],r.position[1],r.position[2]},s{r.scale[0],r.scale[1],r.scale[2]};
+            const auto& r=(geometry?geometry->reference:fk_profile::AvatarReference)[i]; Vec p{r.position[0],r.position[1],r.position[2]},s{r.scale[0],r.scale[1],r.scale[2]};
             if (geometry&&geometry->active[i]) { p=geometry->position[i]; s=geometry->scale[i]; }
             if (i==1) p=ik::add(p,root_delta);
             world[i]=ik::compose(r.parent<0 ? ik::Transform{}:world[r.parent],p,local[i],s);
         }
     }
 };
+// Use one motion scale for the pelvis and both feet. Comparing rest-pose
+// hip-to-knee and knee-to-ankle spans also accounts for inherited scale.
+inline float leg_span(const Rig& rig){
+    float sum=0;
+    for(unsigned side=0;side<2;++side){
+        const auto& hip=rig.world[fk_profile::AvatarIndices[Hip[side]]].position;
+        const auto& knee=rig.world[fk_profile::AvatarIndices[Knee[side]]].position;
+        const auto& foot=rig.world[fk_profile::AvatarIndices[Foot[side]]].position;
+        sum+=ik::length(ik::sub(knee,hip))+ik::length(ik::sub(foot,knee));
+    }
+    return sum*.5f;
+}
+inline float character_motion_scale(const Geometry& geometry){
+    Rig profile{},actor{};
+    profile.reset(nullptr,{});actor.reset(nullptr,{},nullptr,&geometry);
+    return fk_profile::RootMotionScale*leg_span(actor)/leg_span(profile);
+}
 struct FootSample { bool enabled=false; Vec delta{}; Quat rotation{}; float support_weight=0; bool toe_enabled=false; Vec toe_offset{}; };
 struct Result {
     unsigned solved=0,clamped=0,toe_solved=0,toe_corrected=0,toe_degenerate=0;
@@ -73,7 +90,7 @@ inline bool solve(Quat* rotations,Vec root_delta,Vec master_delta,const FootSamp
         // Foot IK rotates an ankle target independently of its solved parent chain.
         const auto q=BetterEndfieldNext::Vmd::Normalize(feet[side].rotation);
         const auto desired=ik::multiply(ik::rotation({-q.x,q.y,-q.z,q.w}),rest.world[f].frame);
-        const auto& reference=fk_profile::AvatarReference[f];
+        const auto& reference=(geometry?geometry->reference:fk_profile::AvatarReference)[f];
         const Vec foot_scale=geometry&&geometry->active[f] ? geometry->scale[f]:Vec{reference.scale[0],reference.scale[1],reference.scale[2]};
         if (!ik::local_frame(rig.world[k].frame,desired,foot_scale,&rig.local[f])) return false;
         rig.update();

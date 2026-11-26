@@ -65,7 +65,7 @@ static bool prepare(const vmd::Motion& motion) {
 static bool check_geometry(unsigned mapping,void* bone) {
     namespace rm=root_motion;
     const unsigned index=gimmd::fk_profile::AvatarIndices[mapping];
-    const auto& reference=gimmd::fk_profile::AvatarReference[index]; vmd::Vec3 position{},scale{};
+    const auto& reference=leg_reference[index]; vmd::Vec3 position{},scale{};
     if (!rm::read(rm::get,bone,&position)||!rm::read(rm::get_scale,bone,&scale)) return false;
     const float p_error=rm::error(position,{reference.position[0],reference.position[1],reference.position[2]});
     const float s_error=rm::error(scale,{reference.scale[0],reference.scale[1],reference.scale[2]});
@@ -114,28 +114,28 @@ static bool evaluate(double frame,vmd::Quaternion* rotations,void* const* bones,
     mesh_frame.columns[2]=li::scale(mesh_frame.columns[2],rm::body_scale.z);
     vmd::Vec3 actual_root{};
     if (!li::inverse_vector(mesh_frame,li::sub(rm::baseline,rm::body_position),&actual_root)) return false;
-    const auto& root_reference=gimmd::fk_profile::AvatarReference[1];
+    const auto& root_reference=leg_reference[1];
     root_origin_offset=li::sub(actual_root,{root_reference.position[0],root_reference.position[1],root_reference.position[2]});
-    const auto root_delta=li::add(root_origin_offset,gimmd::root_translation::offset(source,rm::source_zero,gimmd::fk_profile::RootMotionScale,{}, {1,1,1}));
+    const auto root_delta=li::add(root_origin_offset,gimmd::root_translation::offset(source,rm::source_zero,rm::motion_scale,{}, {1,1,1}));
     vmd::BoneSample master{},master_zero{};
     if (!rm::controls[0].empty() && (!vmd::SampleBone(rm::controls[0],frame,master)||!vmd::SampleBone(rm::controls[0],0,master_zero))) return false;
     // Preserve the captured stage's horizontal placement; ground height uses the mesh reference plane.
     const auto master_delta=li::add({root_origin_offset.x,0,root_origin_offset.z},
-        gimmd::root_translation::offset(master.position,master_zero.position,gimmd::fk_profile::RootMotionScale,{}, {1,1,1}));
+        gimmd::root_translation::offset(master.position,master_zero.position,rm::motion_scale,{}, {1,1,1}));
     lp::FootSample feet[2]{};
     for (unsigned side=0;side<2;++side) {
         if (foot_keys[side].empty()||!vmd::SampleSwitch(switches[side],frame,true)) { ++disabled; if (toe_mode) ++toe_disabled; continue; }
         vmd::BoneSample sample{}; if (!vmd::SampleBone(foot_keys[side],frame,sample)) return false;
         // All channels share the root's first-frame origin. Preserve each foot's initial stance offset.
         const auto reference=li::sub(rm::source_zero,master_zero.position);
-        feet[side]={true,gimmd::root_translation::offset(sample.position,reference,gimmd::fk_profile::RootMotionScale,{}, {1,1,1}),sample.rotation,
-            lp::support_weight(sample.position.y*gimmd::fk_profile::RootMotionScale)};
+        feet[side]={true,gimmd::root_translation::offset(sample.position,reference,rm::motion_scale,{}, {1,1,1}),sample.rotation,
+            lp::support_weight(sample.position.y*rm::motion_scale)};
         if (toe_mode) {
             if (toe_keys[side].empty()||!vmd::SampleSwitch(toe_switches[side],frame,true)) ++toe_disabled;
             else {
                 vmd::BoneSample toe{}; if (!vmd::SampleBone(toe_keys[side],frame,toe)) return false;
                 feet[side].toe_enabled=true;
-                feet[side].toe_offset=gimmd::root_translation::offset(toe.position,{},gimmd::fk_profile::RootMotionScale,{}, {1,1,1});
+                feet[side].toe_offset=gimmd::root_translation::offset(toe.position,{},rm::motion_scale,{}, {1,1,1});
             }
         }
     }

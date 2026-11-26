@@ -1,4 +1,5 @@
 #include "core/leg_pose.h"
+#include "core/root_controls.h"
 #include "generated/motion_profile.h"
 #include <filesystem>
 #include <fstream>
@@ -19,6 +20,13 @@ int wmain(int argc,wchar_t** argv) {
         if (!vmd::Parse(bytes,motion,error)) throw std::runtime_error(error);
         const auto bone_sample=[&](const char* name,double frame) { vmd::BoneSample value{}; const auto found=motion.bones.find(name);
             if (found!=motion.bones.end()&&!vmd::SampleBone(found->second,frame,value)) throw std::runtime_error("sample failed"); return value; };
+        const auto* torso=gimmd::root_controls::baked_torso_translation(motion);
+        const auto root_position=[&](unsigned i,double frame){
+            if(i!=1||!torso)return bone_sample(gimmd::fk_profile::RootTrackNames[i],frame).position;
+            vmd::BoneSample value{};
+            if(!vmd::SampleBone(*torso,frame,value))throw std::runtime_error("torso sample failed");
+            return value.position;
+        };
         const char* foot_names[2]{};
         for (unsigned side=0;side<2;++side) for (const auto name:gimmd::fk_profile::FootTrackNames[side])
             if (motion.bones.contains(name)) { if (foot_names[side]) throw std::runtime_error("ambiguous foot aliases"); foot_names[side]=name; }
@@ -40,10 +48,11 @@ int wmain(int argc,wchar_t** argv) {
             }
             vmd::Vec3 delta{},master{},root_zero{},master_zero{};
             for (unsigned i=0;i<3;++i) {
-                const auto value=converted(bone_sample(gimmd::fk_profile::RootTrackNames[i],frame).position,bone_sample(gimmd::fk_profile::RootTrackNames[i],0).position);
+                const auto zero=root_position(i,0);
+                const auto value=converted(root_position(i,frame),zero);
                 delta=gimmd::leg_ik::add(delta,value); if (!i) master=value;
-                root_zero=gimmd::leg_ik::add(root_zero,bone_sample(gimmd::fk_profile::RootTrackNames[i],0).position);
-                if (!i) master_zero=bone_sample(gimmd::fk_profile::RootTrackNames[i],0).position;
+                root_zero=gimmd::leg_ik::add(root_zero,zero);
+                if (!i) master_zero=zero;
             }
             gimmd::leg_pose::FootSample feet[2]{};
             bool neutral=true;
