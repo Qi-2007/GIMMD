@@ -36,6 +36,6 @@ def import_work(path: Path):
     if not math.isfinite(offset) or abs(offset) > 600:
         raise ValueError('audio_offset 应为 ±600 秒内的有限数值')
     return {'name': fields.get('name', folder.name), 'motion': files['motion'],
-            'camera': files.get('camera', ''), 'audio': files.get('music', ''), 'audioOffset': offset,
-            'unsupported': {key: value for key, value in files.items() if key.startswith('face') or key.startswith('motion') and key != 'motion'},
+            'facial': files.get('face',''), 'camera': files.get('camera', ''), 'audio': files.get('music', ''), 'audioOffset': offset,
+            'unsupported': {key: value for key, value in files.items() if (key.startswith('face') and key!='face') or key.startswith('motion') and key != 'motion'},
             'source': str(path.resolve())}

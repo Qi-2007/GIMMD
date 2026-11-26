@@ -324,10 +324,23 @@ class Controller:
             atomic_text(flag,'1')
         else: flag.unlink(missing_ok=True)
 
-    def prepare_face(self, enabled):
+    def prepare_face(self, enabled, facial=None, *, actor=False):
         if not self.fresh: raise ValueError('请先连接正在运行的会话')
         manifest=json.loads((self.directory/'build-manifest.json').read_text(encoding='utf-8-sig'))
         if enabled and not manifest.get('faceMotion'): raise ValueError('当前构建不支持表情，请切换到表情版本')
+        target=self.directory/('actor-face.vmd' if actor else 'player-face.vmd')
+        if enabled and facial:
+            if not manifest.get('externalFaceVmd'): raise ValueError('请用支持独立表情 VMD 的新版构建重新连接')
+            temp=target.with_name(target.name+'.'+uuid.uuid4().hex+'.tmp')
+            try:
+                if Path(facial).stat().st_size>64<<20: raise ValueError('表情 VMD 超过 64 MiB')
+                shutil.copyfile(facial,temp)
+                summary=run_tool([self.directory/'gimmd-vmd.exe',temp,'0'])
+                if not summary.get('morphTracks'): raise ValueError('所选 VMD 没有面部表情轨道')
+                os.replace(temp,target)
+            finally:
+                temp.unlink(missing_ok=True)
+        else: target.unlink(missing_ok=True)
         flag=self.directory/'face-disabled.flag'
         if enabled: flag.unlink(missing_ok=True)
         else: atomic_text(flag,'1')

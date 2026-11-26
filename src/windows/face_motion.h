@@ -86,8 +86,22 @@ static bool prepare(bool actor,const vmd::Motion& motion) {
     auto& s=contexts[actor?1:0];if(s.active)return false;
     s=Context{};s.source_count=unsigned(motion.morphs.size());
     if(std::filesystem::exists(gimmd::player_session::directory/L"face-disabled.flag")){s.status="disabled";return true;}
-    for(unsigned i=0;i<std::size(fp::Mappings);++i) {const auto& m=fp::Mappings[i];auto it=motion.morphs.find(m.source);
-        if(it!=motion.morphs.end()){s.sources[i]=it->second;s.groups[m.group]=true;}}
+    const auto path=gimmd::player_session::directory/(actor?L"actor-face.vmd":L"player-face.vmd");
+    vmd::Motion external;
+    const auto* morphs=&motion.morphs;
+    if(std::filesystem::exists(path)){
+        s.status="invalid-external-face";
+        std::ifstream input(path,std::ios::binary|std::ios::ate);
+        const auto size=input?input.tellg():std::streampos(-1);
+        if(size<=0||size>static_cast<std::streamoff>(vmd::Limits{}.file_bytes))return false;
+        std::vector<uint8_t> bytes(static_cast<size_t>(size));
+        input.seekg(0);std::string error;
+        if(!input.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()))||
+           !vmd::Parse(bytes,external,error)||external.morphs.empty())return false;
+        morphs=&external.morphs;s.source_count=unsigned(morphs->size());
+    }
+    for(unsigned i=0;i<std::size(fp::Mappings);++i) {const auto& m=fp::Mappings[i];auto it=morphs->find(m.source);
+        if(it!=morphs->end()){s.sources[i]=it->second;s.groups[m.group]=true;}}
     s.status=s.source_count?"prepared":"no-morph-tracks";return true;
 }
 // Snapshot the whole controlled groups and all ticking flags before pausing any

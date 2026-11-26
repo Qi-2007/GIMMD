@@ -63,6 +63,7 @@ class Studio:
         self.fov_multiplier=tk.StringVar(value="1")
         self.camera_values=[tk.StringVar(value="0") for _ in range(7)]
         self.face_enabled=tk.BooleanVar(value=False)
+        self.facial=tk.StringVar()
         self.physics_enabled=tk.BooleanVar(value=False)
         self.physics_values={key:tk.StringVar(value=str(PHYSICS_DEFAULTS[key])) for key in PHYSICS_RANGES}
         self.physics_values['skirtArmCollision']=tk.BooleanVar(value=True)
@@ -183,7 +184,11 @@ class Studio:
         ttk.Button(files, text='打开工程', command=self.open_project).pack(side='left', padx=8)
         ttk.Button(files,text='导入 set.ini',command=self.import_work_file).pack(side='left')
         ttk.Checkbutton(playback,text='播放前相机归位（正对角色，清零手动偏移）',variable=self.front_camera).grid(row=9,column=0,columnspan=3,sticky='w',pady=8)
-        ttk.Checkbutton(playback,text='播放 VMD 内的面部表情（实验：眨眼、笑眼、张嘴、部分眉形）',variable=self.face_enabled).grid(row=10,column=0,columnspan=3,sticky='w',pady=4)
+        ttk.Checkbutton(playback,text='播放面部表情',variable=self.face_enabled).grid(row=10,column=0,sticky='w',pady=4)
+        ttk.Entry(playback,textvariable=self.facial).grid(row=10,column=1,sticky='ew')
+        face_files=ttk.Frame(playback);face_files.grid(row=10,column=2,padx=(10,0))
+        ttk.Button(face_files,text='选择表情 VMD',command=lambda:self.browse(self.facial,'motion')).pack(side='left')
+        ttk.Button(face_files,text='清除',command=lambda:self.facial.set('')).pack(side='left')
         ttk.Label(files,text='音频偏移（秒，+提前）').pack(side='left',padx=(12,4))
         ttk.Entry(files,textvariable=self.audio_offset,width=8).pack(side='left')
         ttk.Label(camera_tab, text='选择相机 VMD，在指定时刻预览换算后的坐标、旋转与视角。', wraplength=650).pack(anchor='w', pady=8)
@@ -227,6 +232,7 @@ class Studio:
         else: value = filedialog.askopenfilename(parent=self.root, filetypes=[('素材', '*.wav' if kind == 'audio' else '*.vmd')])
         if value:
             variable.set(value)
+            if variable is self.facial: self.face_enabled.set(True)
             if variable is self.motion and not self.audio.get():
                 candidates=list(Path(value).parent.glob('*.wav'))
                 if len(candidates)==1: self.audio.set(str(candidates[0]))
@@ -298,7 +304,7 @@ class Studio:
                 if operation=='play' and self.controller.status.get('mmdPhase') not in (1,2):
                     if not self.motion.get().strip(): raise ValueError('请选择动作 VMD')
                     self.controller.prepare_physics(self.physics_enabled.get(),self.physics_controls() if self.physics_enabled.get() else None)
-                    self.controller.prepare_face(self.face_enabled.get())
+                    self.controller.prepare_face(self.face_enabled.get(),self.facial.get().strip())
                     self.controller.load_motion(Path(self.motion.get()),Path(self.audio.get()) if self.audio.get().strip() else None,float(self.audio_offset.get()))
                     self.controller.prepare_front_camera(self.front_camera.get(),Path(self.camera.get()) if self.camera.get().strip() and not self.camera_manual.get() else None)
                     if self.front_camera.get():
@@ -432,7 +438,7 @@ class Studio:
                 if not math.isfinite(offset) or abs(offset)>600: raise ValueError('音频偏移应为 ±600 秒内的有限数值')
                 values=validate_camera_adjustments([float(v.get()) for v in self.camera_values],float(self.fov_multiplier.get()))
                 physics_controls=self.physics_controls()
-                atomic_json(Path(value), {'schemaVersion': 1, 'build': self.build.get(), 'motion': self.motion.get(), 'audio': self.audio.get(), 'camera': self.camera.get(), 'cameraEnabled': self.camera_enabled.get(), 'manualCamera': self.camera_manual.get(),'frontCamera':self.front_camera.get(),'faceEnabled':self.face_enabled.get(),'physicsEnabled':self.physics_enabled.get(),'physicsControls':physics_controls, 'holdAtEnd':self.hold_at_end.get(),'cameraKeys':validate_keys(self.camera_keys) if self.camera_keys else [],'cameraValues':values,'fovMultiplier':float(self.fov_multiplier.get()),'stabilizeBraid':self.braid_static.get(),'pauseBgm':self.pause_bgm.get(),'uidEnabled':self.uid_enabled.get(),'uidText':validate_uid_text(self.uid_text.get()),'stabilizeCloth': self.cloth_static.get(), 'audioOffset': offset, 'importedWork': self.imported_work})
+                atomic_json(Path(value), {'schemaVersion': 1, 'build': self.build.get(), 'motion': self.motion.get(), 'facial': self.facial.get(), 'audio': self.audio.get(), 'camera': self.camera.get(), 'cameraEnabled': self.camera_enabled.get(), 'manualCamera': self.camera_manual.get(),'frontCamera':self.front_camera.get(),'faceEnabled':self.face_enabled.get(),'physicsEnabled':self.physics_enabled.get(),'physicsControls':physics_controls, 'holdAtEnd':self.hold_at_end.get(),'cameraKeys':validate_keys(self.camera_keys) if self.camera_keys else [],'cameraValues':values,'fovMultiplier':float(self.fov_multiplier.get()),'stabilizeBraid':self.braid_static.get(),'pauseBgm':self.pause_bgm.get(),'uidEnabled':self.uid_enabled.get(),'uidText':validate_uid_text(self.uid_text.get()),'stabilizeCloth': self.cloth_static.get(), 'audioOffset': offset, 'importedWork': self.imported_work})
             except Exception as exc: self.error(exc)
 
     def open_project(self):
@@ -444,7 +450,7 @@ class Studio:
         try:
             project = json.loads(path.read_text(encoding='utf-8-sig'))
             if project.get('schemaVersion') != 1: raise ValueError('不支持的工程格式')
-            if any(not isinstance(project.get(name,''),str) for name in ['build','motion','audio','camera']):
+            if any(not isinstance(project.get(name,''),str) for name in ['build','motion','audio','camera','facial']):
                 raise ValueError('工程路径格式无效')
             if type(project.get('stabilizeCloth',False)) is not bool or type(project.get('cameraEnabled', False)) is not bool or type(project.get('manualCamera', False)) is not bool:
                 raise ValueError('工程相机开关无效')
@@ -473,7 +479,7 @@ class Studio:
             self.braid_static.set(project.get('stabilizeBraid',False)); self.pause_bgm.set(project.get('pauseBgm',False))
             self.uid_enabled.set(project.get('uidEnabled',False)); self.uid_text.set(project.get('uidText','MMD 创作中'))
             self.cloth_static.set(project.get('stabilizeCloth',False))
-            for name in ['build', 'motion', 'audio', 'camera']:
+            for name in ['build', 'motion', 'audio', 'camera', 'facial']:
                 getattr(self, name).set(project.get(name, ''))
         except Exception as exc: self.error(exc)
 
@@ -482,7 +488,8 @@ class Studio:
         if not path: return
         try:
             work=import_work(Path(path))
-            for name in ['motion','audio','camera']: getattr(self,name).set(work[name])
+            for name in ['motion','audio','camera','facial']: getattr(self,name).set(work[name])
+            if work['facial']: self.face_enabled.set(True)
             self.audio_offset.set(str(work['audioOffset'])); self.camera_enabled.set(bool(work['camera'])); self.camera_manual.set(False)
             self.imported_work=work
             unsupported=', '.join(work['unsupported'])
@@ -569,7 +576,7 @@ class Studio:
             if not self.controller: raise ValueError('请先开启会话并创建演员')
             if operation=='motion-play':
                 if not self.motion.get().strip(): raise ValueError('请先在播放页选择动作 VMD')
-                self.controller.prepare_face(self.face_enabled.get())
+                self.controller.prepare_face(self.face_enabled.get(),self.facial.get().strip(),actor=True)
                 self.controller.prepare_actor_motion(Path(self.motion.get()))
             self.controller.actors(operation,self.actor_motion_slot.get() if operation=='motion-play' else '')
             self.actor_result.set('演员动作命令已发送…')

@@ -78,6 +78,22 @@ class TransportTests(unittest.TestCase):
         self.controller.prepare_face(False)
         self.assertTrue(flag.exists())
 
+    def test_external_face_selection_and_fallback(self):
+        from unittest.mock import patch
+        atomic_json(self.directory/'build-manifest.json',{'faceMotion':True,'externalFaceVmd':True})
+        facial=self.directory/'source.vmd';facial.write_bytes(b'face data')
+        with patch('session.run_tool',return_value={'morphTracks':42}):
+            self.controller.prepare_face(True,facial)
+            self.controller.prepare_face(True,facial,actor=True)
+        player=self.directory/'player-face.vmd'
+        self.assertEqual(player.read_bytes(),facial.read_bytes())
+        with patch('session.run_tool',return_value={'morphTracks':0}),self.assertRaisesRegex(ValueError,'没有面部表情'):
+            self.controller.prepare_face(True,facial)
+        self.assertEqual(player.read_bytes(),facial.read_bytes())
+        self.controller.prepare_face(True)
+        self.assertFalse(player.exists())
+        self.assertEqual((self.directory/'actor-face.vmd').read_bytes(),facial.read_bytes())
+
     def test_physics_controls_validation_transport_and_active_guard(self):
         from session import PHYSICS_DEFAULTS, validate_physics_controls
         settings={**PHYSICS_DEFAULTS,'frontAngle':25,'rearResponseMs':220,'skirtSupportPercent':94}
@@ -395,7 +411,7 @@ class TransportTests(unittest.TestCase):
         path=self.directory/'set.ini'
         path.write_text('[set]\nname=测试作品\nmotion=motion.vmd\ncamera=camera.vmd\nface=face.vmd\nmotion2=second.vmd\nmusic=music.wav\naudio_offset=-.25\n',encoding='utf-8-sig')
         work=import_work(path)
-        self.assertEqual(work['audioOffset'],-.25); self.assertEqual(set(work['unsupported']),{'face','motion2'})
+        self.assertEqual(work['audioOffset'],-.25); self.assertEqual(set(work['unsupported']),{'motion2'}); self.assertEqual(Path(work['facial']).name,'face.vmd')
         for invalid in ['motion=../motion.vmd','motion=motion.vmd\naudio_offset=nan','motion=missing.vmd','motion=motion.vmd\nmotion=motion.vmd']:
             path.write_text(invalid,encoding='utf-8')
             with self.assertRaises(ValueError): import_work(path)
