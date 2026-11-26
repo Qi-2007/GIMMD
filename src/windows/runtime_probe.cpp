@@ -21,6 +21,7 @@
 #include "core/physics_controls.h"
 #include "core/body_collision.h"
 #include "core/cloth_links.h"
+#include "core/accessory_rig.h"
 #include "core/cloth_surface.h"
 #include "core/skinned_cloth.h"
 #include "core/collei_shoulder.h"

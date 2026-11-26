@@ -4,6 +4,7 @@
 #include "core/body_collision.h"
 #include "core/physics_controls.h"
 #include "core/cloth_links.h"
+#include "core/accessory_rig.h"
 #include "core/cloth_surface.h"
 #include "core/skinned_cloth.h"
 #include "core/collei_shoulder.h"
@@ -29,6 +30,37 @@ static void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 static bool near(double a, double b) { return std::abs(a-b) < 1e-5; }
+static void test_accessory_rigs() {
+    struct Joint {const wchar_t* name;int parent_node;};
+    struct Particle {unsigned path;int parent_global;bool real;unsigned drape_depth=0;bool cape=false;};
+    // Recorded chain layouts for Lumine and Barbara, plus Nahida's shared back seam.
+    for(const bool clavicle:{true,false}){
+        const Joint paths[]={{clavicle?L"Bip001 L Clavicle":L"Bip001 Spine2",-1},
+            {clavicle?L"+AmiceB L A11":L"+AmiceB L D11",0},{clavicle?L"+AmiceB L A12":L"+AmiceB L D12",1},
+            {clavicle?L"+AmiceB L A13":L"+AmiceB L D13",2},{L"+HairS L A01",2}};
+        Particle particles[]={{2,-1,true},{3,0,true},{0,1,false},{4,0,true}};
+        int mounts[5]{};
+        const auto roots=gimmd::accessory_rig::classify(paths,5,particles,4,mounts);
+        check(roots.capes==1&&roots.bags==0&&mounts[1]==2&&mounts[0]<0,"torso or clavicle cape mount was missed");
+        check(particles[2].drape_depth==3&&particles[2].cape&&!particles[3].drape_depth,"cape tip or unrelated branch misclassified");
+    }
+    const Joint paths[]={{L"Bip001 Spine2",-1},{L"+AmiceB CB C11",0},{L"+AmiceB CB C12",1},{L"+AmiceB L C11",1},
+        {L"+AmiceB CB C13",2},{L"+AmiceB L C12",3},{L"Bip001 Pelvis",-1},{L"+LegBagS L E01",6},
+        {L"+LegBagS L E02",7},{L"+LegBagS L E03",8},{L"WeaponRoot",-1},{L"+AmiceB L A11",10}};
+    Particle particles[]={{4,-1,true},{0,0,false},{5,-1,true},{0,2,false},{8,-1,true},{9,4,true},{11,-1,true},{0,6,false}};
+    int mounts[12]{};
+    const auto roots=gimmd::accessory_rig::classify(paths,12,particles,8,mounts);
+    check(roots.capes==2&&mounts[1]<0&&mounts[2]==4&&mounts[3]==5,"branched cape moved its common seam");
+    check(roots.bags==1&&mounts[7]==8&&!particles[5].cape&&particles[5].drape_depth==2,"belt accessory inherited cape contacts");
+    check(!particles[6].drape_depth&&!particles[7].drape_depth&&mounts[10]<0,"unrelated equipment became a cape mount");
+    const Joint flaps[]={{L"Bip001 Spine2",-1},{L"+AmiceF L A11",0},{L"+AmiceF L A12",1},
+        {L"Bip001 R Thigh",-1},{L"+LegBagS R A01",3},{L"+LegBagS R A02",4},
+        {L"+AmiceS L A21",0},{L"+AmiceB R B11",0},{L"+AmiceB R B12",7},{L"WeaponRoot",7}};
+    int flap_mounts[10]{};
+    const auto flaps_only=gimmd::accessory_rig::classify(flaps,10,particles,0,flap_mounts);
+    check(flaps_only.unowned_chains==2&&flap_mounts[1]==2&&flap_mounts[4]==5,"short unowned cape or pouch was missed");
+    check(flap_mounts[6]<0&&flap_mounts[7]<0,"isolated shoulder trim or shared equipment attachment was driven");
+}
 struct Bytes {
     std::vector<uint8_t> data;
     void u32(uint32_t n) { for(int i=0;i<4;++i) data.push_back(uint8_t(n >> (i*8))); }
@@ -77,6 +109,7 @@ int wmain(int argc, wchar_t** argv) {
         check(std::size(gimmd::motion_profile::Mappings) == 52 && std::size(gimmd::motion_profile::PreviewIndices) == 10,
             "motion mapping coverage changed");
         auto bytes = fixture();
+        test_accessory_rigs();
         vmd::Motion m;
         std::string error;
         check(vmd::Parse(bytes.data,m,error),"valid fixture rejected");

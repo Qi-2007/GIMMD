@@ -113,7 +113,9 @@ struct Context {
     unsigned synthetic_first=0,synthetic_count=0;
     Component colliders[256]{};unsigned collider_count=0;
     Bone bones[512]{};unsigned bone_count=0,restores=0;
-    AccessoryMount mounts[11]{};unsigned mount_count=0;
+    AccessoryMount mounts[32]{};unsigned mount_count=0;
+    gimmd::accessory_rig::Roots accessory_roots{};
+    bool has_cape_mount=false;
     gimmd::cloth_surface::CapeArm cape_arms[2]{};
     ShoulderCover shoulders[2]{};
     ShoulderPose last_shoulder_pose{};
@@ -146,6 +148,7 @@ namespace skin_proxy {static void reset();}
 static const Context empty_context{};
 static void reset_context(){s=empty_context;}
 static bool bind_accessory_mounts();
+static bool bind_rig_accessories();
 static bool prepare() {
     if(s.dirty)return false;reset_context();skin_proxy::reset();
     s.requested=std::filesystem::exists(gimmd::player_session::directory/L"physics-enabled.flag");
@@ -287,7 +290,11 @@ static bool bind(void* model,void* const* body,unsigned body_count) {
         auto& bone=s.bones[s.bone_count++];bone.path=unsigned(parent_path);
         if(!motion::read_local(parent_bone,&bone.rotation)||!position::read(position::get,parent_bone,&bone.local))return false;
     }
-    if(s.collisions&&!std::wcscmp(s.paths[0].name,L"Avatar_Girl_Bow_Collei")&&!bind_accessory_mounts())return false;
+    if(s.collisions){
+        if(!std::wcscmp(s.paths[0].name,L"Avatar_Girl_Bow_Collei")){
+            if(!bind_accessory_mounts())return false;
+        }else if(!bind_rig_accessories())return false;
+    }
     if(!s.array_count||!s.bone_count)return false;s.bound=true;s.status="bound";return true;
 }
 // A skirt tip drives the orientation of its last real bone. On an open
@@ -351,7 +358,8 @@ static bool body_capsules(void* const* body,unsigned count,contact::Capsule (&ca
     for(const auto& e:endpoints){needed[e[0]]=true;needed[e[1]]=true;}
     // The body profile has five finger chains per hand, in thumb-to-pinky order.
     constexpr unsigned first_knuckle[]={14,37};
-    if(s.mount_count)for(unsigned first:first_knuckle)for(unsigned finger=0;finger<5;++finger)
+    const bool cape_arms_needed=s.accessory_roots.capes||s.has_cape_mount||s.shoulders[0].count||s.shoulders[1].count;
+    if(cape_arms_needed)for(unsigned first:first_knuckle)for(unsigned finger=0;finger<5;++finger)
         needed[first+finger*3]=needed[first+finger*3+2]=true;
     for(unsigned i=0;i<52;++i)if(needed[i]){if(identity(body[i])!=s.body_ids[i])return false;Vec3 value{};position_get(&value,body[i]);
         world[i]={value.x,value.y,value.z};if(!contact::finite(world[i]))return false;}
@@ -371,7 +379,7 @@ static bool body_capsules(void* const* body,unsigned count,contact::Capsule (&ca
             s.body_radii[c]=c==0?shoulder_width*.34f:c==1?head_length*.8f:c==10?hip_width*.38f:c>=11?segment/.47f*.28f:segment*(c>=6?.2f:.16f);}
         capsule.radius=s.body_radii[c];
     }
-    if(s.mount_count)for(unsigned hand=0;hand<2;++hand){
+    if(cape_arms_needed)for(unsigned hand=0;hand<2;++hand){
         contact::Vec knuckles[5],distal[5];
         for(unsigned finger=0;finger<5;++finger){
             const unsigned index=first_knuckle[hand]+3*finger;
@@ -714,6 +722,33 @@ static void solve_links(const contact::Capsule (&capsules)[BodyCapsules]) {
         ++s.link_iterations;}
 }
 #include "skinned_cloth_proxy.h"
+static bool bind_rig_accessories(){
+    int child_path[std::size(s.paths)]{};
+    s.accessory_roots=gimmd::accessory_rig::classify(s.paths,s.path_count,s.particles,s.synthetic_first,child_path);
+    for(unsigned i=1;i<s.path_count;++i){
+        if(child_path[i]<0)continue;
+        if(s.mount_count>=std::size(s.mounts)||s.bone_count>=std::size(s.bones))break;
+        bool owned=false;
+        for(unsigned b=0;b<s.bone_count;++b)if(s.bones[b].path==i)owned=true;
+        if(owned)continue;
+        auto* bone=tree[i].transform;skin::Frame basis{};Vec3 tip{};
+        if(!skin_proxy::frame(bone,basis))return false;
+        position_get(&tip,tree[child_path[i]].transform);
+        const contact::Vec end{tip.x,tip.y,tip.z};
+        if(!contact::finite(end))return false;
+        if(contact::length(contact::sub(end,basis.position))<.005f)continue;
+        auto& mount=s.mounts[s.mount_count];auto& saved=s.bones[s.bone_count];
+        if(!skin::inverse(basis,end,mount.local_tip))continue;
+        if(!motion::read_local(bone,&saved.rotation)||
+           !position::read(position::get,bone,&saved.local))return false;
+        saved.path=i;mount.bone=s.bone_count++;
+        mount.cape=gimmd::accessory_rig::kind(s.paths[i].name)==gimmd::accessory_rig::Kind::Cape;
+        s.has_cape_mount|=mount.cape;
+        mount.max_angle=(mount.cape?40.f:35.f)*.017453293f;
+        ++s.mount_count;
+    }
+    return true;
+}
 static bool bind_accessory_mounts(){
     struct Spec {
         const wchar_t* name;
@@ -739,7 +774,7 @@ static bool bind_accessory_mounts(){
         {L"+LegBagS L E01",L"Bip001 Spine",L"+LegBagS L E02",35},
         {L"+LegBagS L E02",L"+LegBagS L E01",L"+LegBagS L E03",45},
         {L"+LegBagS R E01",L"Bip001 Spine",nullptr,35}};
-    static_assert(std::size(specs)==std::size(empty_context.mounts));
+    static_assert(std::size(specs)<=std::size(empty_context.mounts));
     for(const auto& spec:specs)for(unsigned p=1;p<s.path_count;++p){
         const int ancestor=s.paths[p].parent_node;
         if(ancestor<0||std::wcscmp(s.paths[p].name,spec.name)||std::wcscmp(s.paths[ancestor].name,spec.attachment))continue;
@@ -1529,6 +1564,8 @@ static void report(std::ostream& out) {
        <<",\"bodyCapsules\":"<<(s.contacts_calibrated?BodyCapsules:0)<<",\"contacts\":"<<s.contacts<<",\"contactLimits\":"<<s.contact_limits<<",\"maximumContactCorrection\":"<<s.maximum_contact<<",\"maximumRelativeStretch\":"<<s.maximum_stretch
        <<",\"segmentContacts\":"<<s.segment_contacts<<",\"clothMargin\":"<<s.cloth_margin<<",\"maximumRemainingPenetration\":"<<s.maximum_remaining_penetration
        <<",\"capeMountArmCorrections\":"<<s.cape_mount_contacts<<",\"capeRibbonArmCorrections\":"<<s.cape_ribbon_contacts
+       <<",\"autoCapeRoots\":"<<s.accessory_roots.capes<<",\"autoBagRoots\":"<<s.accessory_roots.bags<<",\"accessoryMounts\":"<<s.mount_count
+       <<",\"autoUnownedAccessoryChains\":"<<s.accessory_roots.unowned_chains
        <<",\"shoulderPanelContactsLR\":["<<s.shoulders[0].contacts<<','<<s.shoulders[1].contacts<<']'
        <<",\"shoulderPanelOverlapLR\":["<<s.shoulders[0].overlap<<','<<s.shoulders[1].overlap<<']'
        <<",\"shoulderPanelRemainingLR\":["<<s.shoulders[0].remaining<<','<<s.shoulders[1].remaining<<']'
