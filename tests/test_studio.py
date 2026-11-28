@@ -159,10 +159,15 @@ class TransportTests(unittest.TestCase):
     def test_front_camera_can_recenter_active_camera_and_rejects_old_build(self):
         self.status.update(dynamicSession=True,cameraEnabled=True,cameraActive=True)
         self.write();self.controller.poll()
-        atomic_json(self.directory/'build-manifest.json',{'cameraFront':True})
+        atomic_json(self.directory/'build-manifest.json',{'cameraFront':True,'cameraAdjustments':True})
+        command=self.directory/'camera.command'
+        self.controller.prepare_front_camera(True)
+        self.assertFalse(command.exists())
+        self.controller.camera([1,-2,3,10,-5,2,55],.75)
+        applied=command.read_bytes()
         self.controller.prepare_front_camera(True)
         self.assertEqual((self.directory/'camera-front.flag').read_text(),'1')
-        self.assertEqual((self.directory/'camera.command').read_text().split()[1:],['0']*7)
+        self.assertEqual(command.read_bytes(),applied)
         self.controller.prepare_front_camera(False)
         self.assertFalse((self.directory/'camera-front.flag').exists())
         atomic_json(self.directory/'build-manifest.json',{})

@@ -354,7 +354,6 @@ class Controller:
         manifest=json.loads((self.directory/'build-manifest.json').read_text(encoding='utf-8-sig'))
         if not manifest.get('cameraFront'): raise ValueError('当前构建不支持播放前相机归位，请选择新版构建')
         self.prepare_camera(camera,allow_active=True)
-        self.camera([0]*7,1)
         atomic_text(flag,'1')
 
     def uid(self, value):

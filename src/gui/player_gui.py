@@ -183,7 +183,7 @@ class Studio:
         ttk.Button(files, text='保存工程', command=self.save_project).pack(side='left')
         ttk.Button(files, text='打开工程', command=self.open_project).pack(side='left', padx=8)
         ttk.Button(files,text='导入 set.ini',command=self.import_work_file).pack(side='left')
-        ttk.Checkbutton(playback,text='播放前相机归位（正对角色，清零手动偏移）',variable=self.front_camera).grid(row=9,column=0,columnspan=3,sticky='w',pady=8)
+        ttk.Checkbutton(playback,text='播放前相机归位（正对角色，保留手动偏移）',variable=self.front_camera).grid(row=9,column=0,columnspan=3,sticky='w',pady=8)
         ttk.Checkbutton(playback,text='播放面部表情',variable=self.face_enabled).grid(row=10,column=0,sticky='w',pady=4)
         ttk.Entry(playback,textvariable=self.facial).grid(row=10,column=1,sticky='ew')
         face_files=ttk.Frame(playback);face_files.grid(row=10,column=2,padx=(10,0))
@@ -307,9 +307,6 @@ class Studio:
                     self.controller.prepare_face(self.face_enabled.get(),self.facial.get().strip())
                     self.controller.load_motion(Path(self.motion.get()),Path(self.audio.get()) if self.audio.get().strip() else None,float(self.audio_offset.get()))
                     self.controller.prepare_front_camera(self.front_camera.get(),Path(self.camera.get()) if self.camera.get().strip() and not self.camera_manual.get() else None)
-                    if self.front_camera.get():
-                        for value in self.camera_values:value.set('0')
-                        self.fov_multiplier.set('1')
             self.controller.enqueue(operation, seconds); self.controller.pump()
         except Exception as exc: self.error(exc)
 
