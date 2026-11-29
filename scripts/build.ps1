@@ -91,6 +91,7 @@ try {
         extendedFrontAngle=[bool]($LocalActors -and $FullBodyFK)
         fullSkirtAngleRange=[bool]($LocalActors -and $FullBodyFK)
         skirtArmCollisionControl=[bool]($LocalActors -and $FullBodyFK)
+        breastPhysicsControls=[bool]($LocalActors -and $FullBodyFK)
         externalFaceVmd=[bool]$LocalActors
         gameExeSha256='8B014F64B5DC12FBC476E0C362B053ABFDD7A1378CD282E4AD81057621DBD6B5'
         schemaVersion=1; faceMotion=[bool]$LocalActors; cameraFront=[bool]($LocalActors -and $CameraPlayback); actorShooting=[bool]($LocalActors -and $CameraPlayback); resourceTrace=[bool]$ResourceTrace; cachedActorSources=[bool]$LocalActors; actorInspection=[bool]$LocalActors; actorMotion=[bool]$LocalActors; actorTemplateLoading=[bool]($ActorTemplates -or $SdkPrefabs); sdkPrefabLoading=[bool]$SdkPrefabs; gameActorResourceIds=[bool]$ActorTemplates; actorMaterialRestore=[bool]$LocalActors; localActors=[bool]$LocalActors; actorSurvey=[bool]$ActorSurvey; playerSession=[bool]$PlayerSession; fullBodyFK=[bool]$FullBodyFK

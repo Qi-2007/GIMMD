@@ -7,6 +7,7 @@
 #include "core/accessory_rig.h"
 #include "core/cloth_surface.h"
 #include "core/skinned_cloth.h"
+#include "core/breast_physics.h"
 #include "core/collei_shoulder.h"
 #include <sstream>
 #include "vmd.h"
@@ -30,6 +31,32 @@ static void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 static bool near(double a, double b) { return std::abs(a-b) < 1e-5; }
+static void test_breast_physics(){
+    namespace skin=gimmd::skinned_cloth;namespace bc=gimmd::body_collision;
+    using Spring=gimmd::breast_physics::Spring;
+    const skin::Frame parent{{{0,0,-2},{0,1,0},{.5f,0,0}},{3,2,1}};
+    const bc::Vec base{.1f,0,.06f}; // Includes forward projection before testing for contact.
+    const auto arm_at=[](bc::Vec p,float gap){
+        return bc::Capsule{bc::add(p,{-gap,-.1f,0}),bc::add(p,{-gap,.1f,0}),.02f};
+    };
+    Spring spring{};spring.velocity={0,0,-.06f};
+    const auto world=skin::point(parent,base);const auto arm=arm_at(world,.03f);
+    check(spring.contact_arm(parent,base,arm,.02f)&&near(spring.offset.x,0)&&near(spring.offset.z,.02f),
+          "rotated or scaled parent applied breast contact in world coordinates");
+    check(near(bc::distance(arm,skin::point(parent,bc::add(base,spring.offset))),.04f)&&near(spring.velocity.z,0),
+          "breast contact did not clear the arm or retained inward velocity");
+    check(spring.contact_arm(parent,base,arm,.02f)&&near(spring.offset.z,.02f),"repeated arm contact accumulated the same correction");
+    check(spring.contact_arm(parent,base,arm_at(world,.3f),.02f)&&near(spring.offset.z,.02f),"distant arm changed the breast offset");
+    spring={};check(spring.contact_arm(parent,base,arm_at(world,0),.02f)&&near(spring.offset.z,.045f),
+                    "on-axis arm contact ignored the local travel limit");
+    auto singular=parent;singular.axis[0]={};spring={};
+    check(!spring.contact_arm(singular,base,arm_at(skin::point(singular,base),.03f),.02f)&&near(bc::length(spring.offset),0),
+          "singular parent accepted a breast contact correction");
+    gimmd::physics_controls::Settings settings;spring.advance(settings,{6,0,0});
+    check(spring.offset.x<0,"breast spring did not lag torso motion");
+    for(unsigned i=0;i<240;++i)spring.advance(settings,{});
+    check(near(bc::length(spring.offset),0)&&near(bc::length(spring.velocity),0),"breast spring did not settle");
+}
 static void test_hair_and_skirt_swing(){
     namespace cloth=gimmd::cloth_links;
     namespace bc=gimmd::body_collision;
@@ -211,6 +238,7 @@ int wmain(int argc, wchar_t** argv) {
         auto bytes = fixture();
         test_accessory_rigs();
         test_hair_and_skirt_swing();
+        test_breast_physics();
         vmd::Motion m;
         std::string error;
         check(vmd::Parse(bytes.data,m,error),"valid fixture rejected");
@@ -480,6 +508,22 @@ int wmain(int argc, wchar_t** argv) {
                 "GIMMD_PHYSICS_V1 24 10 -1 .4 60 160 95", "GIMMD_PHYSICS_V1 24 10 1.5 .4 0 160 95", "GIMMD_PHYSICS_V1 24 10 1.5 .4 60 160 101",
                 "GIMMD_PHYSICS_V1 24 10 nan .4 60 160 95", "GIMMD_PHYSICS_V1 24 10 1.5 .4 60 160 95 extra"}){
                 std::istringstream invalid_controls(input);check(!gimmd::physics_controls::read(invalid_controls,settings)&&near(settings.front_angle,25)&&near(settings.support_percent,94),"invalid physics controls partially replaced settings");}
+            std::istringstream v3_valid("GIMMD_PHYSICS_V3\n24 10 1.5 .4 60 160 95 0 1.25 0.03 0.70 0.35\n");
+            check(gimmd::physics_controls::read(v3_valid,settings)&&!settings.skirt_arm_collision&&
+                  near(settings.breast_scale,1.25f)&&near(settings.breast_projection,0.03f)&&
+                  near(settings.breast_stiffness,0.70f)&&near(settings.breast_damping,0.35f),"GIMMD_PHYSICS_V3 controls were not read");
+            const auto saved_v3=settings;
+            for(const char* input:{"GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 1.25 0.03 0.70",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 0.69 0.0 0.55 0.45",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 1.61 0.0 0.55 0.45",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 1.0 -0.06 0.55 0.45",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 1.0 0.09 0.55 0.45",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 1.0 0.0 -0.1 0.45",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 1.0 0.0 0.55 1.1",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 nan 0.0 0.55 0.45",
+                "GIMMD_PHYSICS_V3 24 10 1.5 .4 60 160 95 1 1.0 0.0 0.55 0.45 extra"}){
+                std::istringstream bad_v3(input);
+                check(!gimmd::physics_controls::read(bad_v3,settings)&&near(settings.breast_scale,saved_v3.breast_scale)&&near(settings.breast_damping,saved_v3.breast_damping),"invalid V3 physics controls partially replaced settings");}
         }
         {
             namespace surface=gimmd::cloth_surface;namespace bc=gimmd::body_collision;

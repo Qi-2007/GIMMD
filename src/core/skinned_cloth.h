@@ -208,10 +208,13 @@ inline float front_seam_headroom(float required,const bc::Capsule& left,const bc
 }
 inline bc::Vec vector(const Frame& f,bc::Vec p){return bc::add(bc::add(bc::scale(f.axis[0],p.x),bc::scale(f.axis[1],p.y)),bc::scale(f.axis[2],p.z));}
 inline bc::Vec point(const Frame& f,bc::Vec p){return bc::add(f.position,vector(f,p));}
-inline bool inverse(const Frame& f,bc::Vec p,bc::Vec& local){
+inline bool inverse_vector(const Frame& f,bc::Vec p,bc::Vec& local){
     const auto a=bc::cross(f.axis[1],f.axis[2]),b=bc::cross(f.axis[2],f.axis[0]),c=bc::cross(f.axis[0],f.axis[1]);
     const float determinant=bc::dot(f.axis[0],a);if(std::abs(determinant)<1e-8f)return false;
-    p=bc::sub(p,f.position);local={bc::dot(p,a)/determinant,bc::dot(p,b)/determinant,bc::dot(p,c)/determinant};return bc::finite(local);
+    local={bc::dot(p,a)/determinant,bc::dot(p,b)/determinant,bc::dot(p,c)/determinant};return bc::finite(local);
+}
+inline bool inverse(const Frame& f,bc::Vec p,bc::Vec& local){
+    return inverse_vector(f,bc::sub(p,f.position),local);
 }
 inline Frame aim(Frame frame,bc::Vec from,bc::Vec to,bc::Vec position){
     for(auto& axis:frame.axis)axis=bc::transport_direction(from,to,axis);frame.position=position;return frame;

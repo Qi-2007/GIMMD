@@ -29,7 +29,8 @@ static void capture(int model_node) {
             if (!address || !read_bytes(address,name,sizeof(name)) || !std::memchr(name,0,sizeof(name))) continue;
             if (std::strcmp(name,"get_localPosition") && std::strcmp(name,"set_localPosition") &&
                 std::strcmp(name,"INTERNAL_get_localPosition") && std::strcmp(name,"INTERNAL_set_localPosition") &&
-                std::strcmp(name,"get_localScale") && std::strcmp(name,"INTERNAL_get_localScale")) continue;
+                std::strcmp(name,"get_localScale") && std::strcmp(name,"set_localScale") &&
+                std::strcmp(name,"INTERNAL_get_localScale") && std::strcmp(name,"INTERNAL_set_localScale")) continue;
             if (method_count >= 8 || !executable(info[1],metadata::image_base) || !executable(info[gimmd::hierarchy_profile::MethodInvokerIndex],metadata::image_base)) {
                 status = "transform-method-code-refused"; return;
             }

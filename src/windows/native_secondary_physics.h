@@ -35,6 +35,13 @@ struct Particle {uintptr_t token=0,bone=0;unsigned path=0;bool real=false;int pa
     contact::Vec rest_direction{},last_direction{};float radii[BodyCapsules]{},segment_radii[BodyCapsules]{};
     contact::Vec normals[BodyCapsules]{},segment_normals[BodyCapsules]{};};
 struct Bone {unsigned path=0;Quat rotation{},last_rotation{};position::Vec local{},last_local{};bool dirty=false;double maximum_step_angle=0,maximum_reference_angle=0;};
+using BreastSpring=gimmd::breast_physics::Spring;
+struct BreastBone {
+    unsigned path=0,parent_path=0;
+    position::Vec rest_scale{1,1,1},rest_local{};Quat rest_rotation{0,0,0,1};
+    BreastSpring spring{};contact::Vec prev_spine_pos{};
+    bool spine_initialized=false,is_left=false,dirty=false;
+};
 struct AccessoryMount {
     gimmd::collei_shoulder::ContactDamping offset_damping{};
     unsigned bone=0;
@@ -151,6 +158,7 @@ struct Context {
     unsigned worst_contact_particle=0,worst_contact_capsule=0;bool worst_contact_segment=false;
     contact::Vec hip_origin{},hip_up{},hip_right{},hip_forward{};unsigned skirt_supports=0;float minimum_skirt_radius_ratio=1;
     const char* status="disabled";
+    BreastBone breasts[2]{};unsigned breast_count=0;
 };
 static Context s{};
 namespace skin_proxy {static void reset();}
@@ -210,6 +218,20 @@ static bool bind(void* model,void* const* body,unsigned body_count) {
     s.model=identity(model);s.path_count=tree_count;
     for(unsigned i=0;i<tree_count;++i){auto& path=s.paths[i];path.parent_node=tree[i].parent;path.identity=tree[i].identity;wcscpy_s(path.name,tree[i].name);
         if(i){path.child=0;for(unsigned j=1;j<i;++j)if(tree[j].parent==path.parent_node)++path.child;}}
+    for(unsigned i=0;i<tree_count&&s.breast_count<2;++i){
+        const wchar_t* name=tree[i].name;
+        const bool is_l=std::wcsstr(name,L"+Breast L")!=nullptr;
+        const bool is_r=std::wcsstr(name,L"+Breast R")!=nullptr;
+        if(!is_l&&!is_r)continue;
+        if(s.breast_count&&s.breasts[0].is_left==is_l)continue;
+        if(tree[i].parent<0)return false;
+        for(unsigned k=0;k<body_count;++k)if(identity(body[k])==tree[i].identity){s.status="body-bone-overlap-refused";return false;}
+        auto& b=s.breasts[s.breast_count++];
+        b.path=i;b.parent_path=unsigned(tree[i].parent);b.is_left=is_l;
+        if(!position::read(position::get_scale,tree[i].transform,&b.rest_scale)||
+           !position::read(position::get,tree[i].transform,&b.rest_local)||
+           !motion::read_local(tree[i].transform,&b.rest_rotation))return false;
+    }
     for(unsigned d=0;d<driver_lease::size;++d){const auto& lease=driver_lease::items[d];
         if(!std::strcmp(lease.name,"DynamicBoneRigidArray")){++s.unsupported;continue;}
         if(std::strcmp(lease.name,"DynamicBoneArray")||!lease.before)continue;
@@ -307,7 +329,7 @@ static bool bind(void* model,void* const* body,unsigned body_count) {
         if(!bind_hair_mounts())return false;
         s.strand_roots=gimmd::cloth_links::classify_strands(s.paths,s.particles,s.particle_count,gimmd::player_session::stabilize_braid);
     }
-    if(!s.array_count||!s.bone_count)return false;s.bound=true;s.status="bound";return true;
+    if(!s.breast_count&&(!s.array_count||!s.bone_count))return false;s.bound=true;s.status="bound";return true;
 }
 // A skirt tip drives the orientation of its last real bone. On an open
 // single-bone flap (Nahida's front E22s), it is the only movable particle.
@@ -342,9 +364,14 @@ static void* resolve_component(const Component& c,void* model,void* (&cache)[768
         identity(hierarchy::component_game_object(value))!=c.owner)return nullptr;
     return value;
 }
-static bool resolve(void* model,void* (&arrays)[32],void* (&bones)[512],bool restoring=false) {
+static bool resolve(void* model,void* (&arrays)[32],void* (&bones)[512],void* (&breast_bones)[2],void* (&breast_parents)[2],bool restoring=false) {
     if(!model||identity(model)!=s.model)return false;void* cache[768]{};
     for(unsigned b=0;b<s.bone_count;++b){bones[b]=resolve_path(s.bones[b].path,model,cache);if(!bones[b])return false;}
+    for(unsigned i=0;i<s.breast_count;++i){
+        breast_bones[i]=resolve_path(s.breasts[i].path,model,cache);
+        breast_parents[i]=resolve_path(s.breasts[i].parent_path,model,cache);
+        if(!breast_bones[i]||!breast_parents[i])return false;
+    }
     for(unsigned d=0;d<s.array_count;++d){const auto& a=s.arrays[d];arrays[d]=resolve_component(a.component,model,cache);
         if(!arrays[d])return false;
         // Cleanup restores the captured transforms and component controls.
@@ -368,6 +395,11 @@ static bool put_pose(void* bone,const Bone& saved) {
     Quat actual{};if(!motion::write_local(bone,&saved.rotation,&actual))return false;
     position::set(bone,&saved.local);position::Vec observed{};
     return position::read(position::get,bone,&observed)&&position::error(observed,saved.local)<.00002f;
+}
+static bool put_breast_pose(void* bone,position::Vec scale,position::Vec local,const Quat& rotation){
+    position::Vec observed{};Quat observed_rotation{};
+    return position::write_scale(bone,scale,&observed)&&position::write(bone,local,&observed)&&
+           motion::write_local(bone,&rotation,&observed_rotation);
 }
 static bool body_capsules(void* const* body,unsigned count,contact::Capsule (&capsules)[BodyCapsules]) {
     if(count!=52)return false;
@@ -1528,7 +1560,8 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
     else if(plan.reset)s.settle_remaining=24;
     if(!playing&&s.settle_remaining){const unsigned settle=std::min(4u,s.settle_remaining);
         plan.steps+=settle;s.settle_remaining-=settle;s.seek_settle_steps+=settle;}
-    void* arrays[32]{},*bones[512]{};if(!resolve(model,arrays,bones))return false;
+    void* arrays[32]{},*bones[512]{},*breast_bones[2]{},*breast_parents[2]{};
+    if(!resolve(model,arrays,bones,breast_bones,breast_parents))return false;
     const bool end_hold=gimmd::player_session::holding_end.load();
     if(end_hold){++s.end_hold_samples;if(plan.reset)++s.end_hold_resets;}
     if(!plan.reset&&!plan.steps){
@@ -1540,7 +1573,7 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
     contact::Capsule capsules[BodyCapsules]{};if(s.collisions&&!body_capsules(body,count,capsules))return false;
     skin::Frame head_frame{};
     if(s.has_amber_ears&&!skin_proxy::frame(body[5],head_frame))return false;
-    s.dirty=true;for(unsigned b=0;b<s.bone_count;++b)s.bones[b].dirty=true;
+    s.dirty=true;for(unsigned b=0;b<s.bone_count;++b)s.bones[b].dirty=true;for(unsigned i=0;i<s.breast_count;++i)s.breasts[i].dirty=true;
     if(plan.reset){
         for(unsigned i=0;i<s.mount_count;++i){
             auto& mount=s.mounts[i];mount.swing={};mount.cover_offset={};mount.offset_damping={};
@@ -1552,6 +1585,9 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
         for(float& angle:s.front_seam.twist)angle=0;
         for(unsigned i=0;i<s.upper_count;++i){s.upper_skirt[i].requested_lift=0;s.upper_skirt[i].root_lift=0;s.upper_skirt[i].side_bent=false;s.upper_skirt[i].hem_bend={};}
         for(unsigned b=0;b<s.bone_count;++b)if(!put_pose(bones[b],s.bones[b]))return false;
+        for(unsigned i=0;i<s.breast_count;++i){auto& bb=s.breasts[i];
+            if(!put_breast_pose(breast_bones[i],bb.rest_scale,bb.rest_local,bb.rest_rotation))return false;
+            bb.spring={};bb.spine_initialized=false;}
         // Seed particles from the same native rest transforms used by the next
         // integration step, not from the Avatar reference snapshot. Mixing the
         // two can inject a large apparent velocity after a paused seek.
@@ -1566,6 +1602,8 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
     if(s.collisions&&!skin_proxy::calibrate(model,bones,capsules))return false;
     position::Vec before[512]{};Quat before_rotation[512]{};
     for(unsigned b=0;b<s.bone_count;++b)if(!position::read(position::get,bones[b],&before[b])||!motion::read_local(bones[b],&before_rotation[b]))return false;
+    skin::Frame spine_frame{};contact::Vec spine_velocity[2]{};
+    if(plan.steps&&s.breast_count&&s.collisions&&!skin_proxy::frame(body[3],spine_frame))return false;
     for(unsigned step=0;step<plan.steps;++step){
         if(s.front_seam.applied){
             for(unsigned b=0;b<4;++b){
@@ -1593,6 +1631,28 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
                 particle.maximum_world_error=std::max(particle.maximum_world_error,particle.last_world_error);
                 s.current_particle_error=std::max(s.current_particle_error,particle.last_world_error);}
             s.maximum_particle_error=std::max(s.maximum_particle_error,s.current_particle_error);}
+        for(unsigned i=0;i<s.breast_count;++i){
+            auto& bb=s.breasts[i];skin::Frame parent_frame{};
+            if(!skin_proxy::frame(breast_parents[i],parent_frame))return false;
+            if(!step){
+                const auto anchor=s.collisions?spine_frame.position:parent_frame.position;
+                if(bb.spine_initialized)spine_velocity[i]=contact::scale(contact::sub(anchor,bb.prev_spine_pos),1.f/(float(plan.steps)*BreastSpring::dt));
+                bb.prev_spine_pos=anchor;bb.spine_initialized=true;
+            }
+            contact::Vec local_velocity{};
+            if(!skin::inverse_vector(parent_frame,spine_velocity[i],local_velocity))return false;
+            bb.spring.advance(s.settings,local_velocity);
+            const contact::Vec base{bb.rest_local.x,bb.rest_local.y,bb.rest_local.z+s.settings.breast_projection};
+            const float scale=s.settings.breast_scale;
+            if(s.collisions)for(unsigned c=2;c<=5;++c)
+                if(!bb.spring.contact_arm(parent_frame,base,capsules[c],.055f*scale))return false;
+            const auto offset=bb.spring.offset,local=contact::add(base,offset);
+            const position::Vec target_scale{bb.rest_scale.x*scale,bb.rest_scale.y*(1.f+(scale-1.f)*.85f),bb.rest_scale.z*scale};
+            const auto q=gimmd::rotation_preview::multiply({offset.y*5.f,-offset.x*5.f,0,1},
+                {bb.rest_rotation.x,bb.rest_rotation.y,bb.rest_rotation.z,bb.rest_rotation.w});
+            if(!put_breast_pose(breast_bones[i],target_scale,{local.x,local.y,local.z},{q.x,q.y,q.z,q.w}))return false;
+            if(scale!=1.f||s.settings.breast_projection!=0||contact::length(offset)>.00001f)++s.moved;
+        }
         ++s.steps;
     }
     if(!playing&&plan.steps&&!s.settle_remaining){
@@ -1636,9 +1696,16 @@ static bool tick(void* model,double seconds,uint64_t epoch,bool playing,void* co
 }
 static bool restore(void* model) {
     if(!s.dirty)return true;bool ok=false;
-    __try {void* arrays[32]{},*bones[512]{};if(resolve(model,arrays,bones,true)){
+    __try {void* arrays[32]{},*bones[512]{},*breast_bones[2]{},*breast_parents[2]{};
+        if(resolve(model,arrays,bones,breast_bones,breast_parents,true)){
         ok=true;for(unsigned b=0;b<s.bone_count;++b)if(s.bones[b].dirty){
             if(put_pose(bones[b],s.bones[b])){s.bones[b].dirty=false;++s.restores;}else ok=false;}
+        for(unsigned i=0;i<s.breast_count;++i)if(s.breasts[i].dirty){
+            auto& bb=s.breasts[i];
+            if(put_breast_pose(breast_bones[i],bb.rest_scale,bb.rest_local,bb.rest_rotation)){
+                bb.dirty=false;++s.restores;
+            }else ok=false;
+        }
         if(ok){for(unsigned d=0;d<s.array_count;++d){if(!animator_enabled(arrays[d]))reset_particles(arrays[d]);auto& a=s.arrays[d];if(a.controls_dirty){auto* address=static_cast<uint8_t*>(arrays[d]);
                 std::memcpy(address+0x1bc,&a.scale_before,4);std::memcpy(address+0x1d8,&a.move_before,12);std::memcpy(address+0x1cc,&a.reference_move_before,12);a.controls_dirty=false;}}
             s.dirty=false;}
@@ -1649,7 +1716,7 @@ static bool release_ready(){return !s.dirty;}
 static void report(std::ostream& out) {
     out<<",\n  \"secondaryPhysics\":{\"requested\":"<<(s.requested?"true":"false")<<",\"status\":\""<<s.status
        <<"\",\"arrays\":"<<s.array_count<<",\"particles\":"<<s.particle_count<<",\"bones\":"<<s.bone_count
-       <<",\"colliders\":"<<s.collider_count<<",\"unsupportedRigidArrays\":"<<s.unsupported<<",\"steps\":"<<s.steps
+       <<",\"colliders\":"<<s.collider_count<<",\"breastBones\":"<<s.breast_count<<",\"unsupportedRigidArrays\":"<<s.unsupported<<",\"steps\":"<<s.steps
        <<",\"resets\":"<<s.resets<<",\"restores\":"<<s.restores<<",\"movedSamples\":"<<s.moved<<",\"failures\":"<<s.failures
        <<",\"averageMs\":"<<(s.samples?s.total_ms/s.samples:0)<<",\"maximumMs\":"<<s.max_ms<<",\"maximumLocalDelta\":"<<s.max_delta
        <<",\"playingSamples\":"<<s.playing_samples<<",\"playingSteps\":"<<s.playing_steps
@@ -1734,7 +1801,7 @@ static void report(std::ostream& out) {
        <<",\"frontPaddingCm\":"<<s.settings.front_padding_cm<<",\"rearPaddingCm\":"<<s.settings.rear_padding_cm
        <<",\"frontResponseMs\":"<<s.settings.front_response_ms<<",\"rearResponseMs\":"<<s.settings.rear_response_ms
        <<",\"skirtArmCollision\":"<<(s.settings.skirt_arm_collision?"true":"false")
-       <<",\"skirtSupportPercent\":"<<s.settings.support_percent<<"},\"upperSkirtProfiles\":[";
+       <<",\"skirtSupportPercent\":"<<s.settings.support_percent<<",\"breastScale\":"<<s.settings.breast_scale<<",\"breastProjection\":"<<s.settings.breast_projection<<",\"breastStiffness\":"<<s.settings.breast_stiffness<<",\"breastDamping\":"<<s.settings.breast_damping<<"},\"upperSkirtProfiles\":[";
     for(unsigned i=0;i<s.upper_count;++i){const auto& upper=s.upper_skirt[i];out<<(i?",":"")<<"{\"name\":";
         hierarchy::json_string(out,s.paths[s.bones[upper.bone].path].name);
         out<<",\"frontWeight\":"<<upper.front_weight<<",\"angleLimitDegrees\":"<<upper.angle_limit*57.2957795

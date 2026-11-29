@@ -124,11 +124,19 @@ class Studio:
                 key=prefix+suffix; low,high=PHYSICS_RANGES[key]
                 ttk.Spinbox(settings_box,textvariable=self.physics_values[key],from_=low,to=high,increment=increment,width=13).grid(row=row,column=column,padx=8,pady=4,sticky='w')
         ttk.Label(physics_tab,text='角度越大，可抬起越多；余量越大，越早避开腿部；过渡时间越长，变化越缓和。侧面裙片自动在前后参数之间过渡。',wraplength=650).pack(anchor='w',pady=6)
-        ttk.Checkbutton(physics_tab,text='手臂与裙摆碰撞（含手腕）',variable=self.physics_values['skirtArmCollision']).pack(anchor='w')
-        support_row=ttk.Frame(physics_tab);support_row.pack(anchor='w',pady=8)
+        shape_row=ttk.Frame(physics_tab); shape_row.pack(fill='x',pady=4)
+        skirt_box=ttk.Frame(shape_row); skirt_box.pack(side='left',anchor='n',padx=(0,12))
+        ttk.Checkbutton(skirt_box,text='手臂与裙摆碰撞（含手腕）',variable=self.physics_values['skirtArmCollision']).pack(anchor='w')
+        support_row=ttk.Frame(skirt_box);support_row.pack(anchor='w',pady=4)
         ttk.Label(support_row,text='裙形支撑（原始开口 %）').pack(side='left',padx=(0,12))
         ttk.Spinbox(support_row,textvariable=self.physics_values['skirtSupportPercent'],from_=0,to=100,increment=1,width=10).pack(side='left')
-        ttk.Label(physics_tab,text='支撑越高越不易贴腿；0 表示关闭这项支撑，仍保留碰撞与摆动。',wraplength=650).pack(anchor='w')
+        ttk.Label(skirt_box,text='支撑越高越不易贴腿；设为 0 仍保留碰撞与摆动。',wraplength=275).pack(anchor='w')
+        breast_box=ttk.LabelFrame(shape_row,text='胸部物理与形体缩放（实验）',padding=6); breast_box.pack(side='left',anchor='n')
+        breast_items=[('breastScale','缩放倍率',0.05),('breastProjection','前突偏移',0.005),('breastStiffness','回弹刚度',0.05),('breastDamping','阻尼衰减',0.05)]
+        for idx,(key,label,inc) in enumerate(breast_items):
+            r,c=divmod(idx,2); low,high=PHYSICS_RANGES[key]
+            ttk.Label(breast_box,text=label).grid(row=r,column=c*2,padx=(6,4),pady=3,sticky='w')
+            ttk.Spinbox(breast_box,textvariable=self.physics_values[key],from_=low,to=high,increment=inc,width=11).grid(row=r,column=c*2+1,padx=(0,14),pady=3,sticky='w')
         ttk.Button(physics_tab,text='恢复已验证的默认参数',command=self.reset_physics_controls).pack(anchor='w',pady=6)
         ttk.Label(physics_tab,text='参数随工程保存。修改后点击“恢复游戏动画”，再点“播放”生效，无需重新连接；暂停后继续不会重新载入参数。',wraplength=650).pack(anchor='w',pady=4)
         ttk.Label(authoring,text='从相机页的手动参数添加关键帧，保存运镜工程或导出可播放的相机 VMD。',wraplength=650).pack(anchor='w',pady=8)

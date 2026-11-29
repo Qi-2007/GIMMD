@@ -12,10 +12,15 @@ import subprocess
 import time
 import uuid
 
+SKIRT_RANGE_KEYS = ('frontAngle', 'rearAngle', 'frontPaddingCm', 'rearPaddingCm',
+                    'frontResponseMs', 'rearResponseMs', 'skirtSupportPercent')
+BREAST_KEYS = ('breastScale', 'breastProjection', 'breastStiffness', 'breastDamping')
 PHYSICS_DEFAULTS = {'frontAngle':24, 'rearAngle':10, 'frontPaddingCm':1.5, 'rearPaddingCm':.4,
-                    'frontResponseMs':60, 'rearResponseMs':160, 'skirtSupportPercent':95, 'skirtArmCollision':True}
+                    'frontResponseMs':60, 'rearResponseMs':160, 'skirtSupportPercent':95, 'skirtArmCollision':True,
+                    'breastScale':1.0, 'breastProjection':0.0, 'breastStiffness':0.55, 'breastDamping':0.45}
 PHYSICS_RANGES = {'frontAngle':(0,180), 'rearAngle':(0,180), 'frontPaddingCm':(0,5), 'rearPaddingCm':(0,5),
-                  'frontResponseMs':(20,1000), 'rearResponseMs':(20,1000), 'skirtSupportPercent':(0,100)}
+                  'frontResponseMs':(20,1000), 'rearResponseMs':(20,1000), 'skirtSupportPercent':(0,100),
+                  'breastScale':(0.7,1.6), 'breastProjection':(-0.05,0.08), 'breastStiffness':(0.0,1.0), 'breastDamping':(0.0,1.0)}
 
 def validate_physics_controls(value=None):
     if value is None: return dict(PHYSICS_DEFAULTS)
@@ -304,8 +309,11 @@ class Controller:
         manifest=json.loads((self.directory/'build-manifest.json').read_text(encoding='utf-8-sig'))
         if enabled and not manifest.get('secondaryPhysics'): raise ValueError('当前构建不支持动态物理，请选择物理实验构建')
         settings=validate_physics_controls(controls)
+        breast_controls=manifest.get('breastPhysicsControls',False)
         if enabled and not settings['skirtArmCollision'] and not manifest.get('skirtArmCollisionControl'):
             raise ValueError('关闭手臂与裙摆碰撞需要使用新版物理构建重新连接会话')
+        if enabled and any(settings[k]!=PHYSICS_DEFAULTS[k] for k in BREAST_KEYS) and not breast_controls:
+            raise ValueError('胸部物理与形体调整需要使用新版物理构建重新连接会话')
         if enabled and controls is not None and not manifest.get('secondaryPhysicsControls'):
             raise ValueError('当前构建不支持物理参数调整，请使用新版物理构建重新连接会话')
         if enabled and not manifest.get('fullSkirtAngleRange'):
@@ -318,8 +326,12 @@ class Controller:
         flag=self.directory/'physics-enabled.flag'
         if enabled:
             if manifest.get('secondaryPhysicsControls'):
-                values=' '.join(format(settings[k],'.9g') for k in PHYSICS_RANGES)
-                data='GIMMD_PHYSICS_V1\n'+values if settings['skirtArmCollision'] else 'GIMMD_PHYSICS_V2\n'+values+' 0'
+                skirt_values=' '.join(format(settings[k],'.9g') for k in SKIRT_RANGE_KEYS)
+                if breast_controls:
+                    breast_values=' '.join(format(settings[k],'.9g') for k in BREAST_KEYS)
+                    data=f"GIMMD_PHYSICS_V3\n{skirt_values} {int(settings['skirtArmCollision'])} {breast_values}"
+                else:
+                    data='GIMMD_PHYSICS_V1\n'+skirt_values if settings['skirtArmCollision'] else 'GIMMD_PHYSICS_V2\n'+skirt_values+' 0'
                 atomic_text(self.directory/'physics-controls.txt',data+'\n')
             atomic_text(flag,'1')
         else: flag.unlink(missing_ok=True)

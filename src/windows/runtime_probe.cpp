@@ -24,6 +24,7 @@
 #include "core/accessory_rig.h"
 #include "core/cloth_surface.h"
 #include "core/skinned_cloth.h"
+#include "core/breast_physics.h"
 #include "core/collei_shoulder.h"
 #include "core/rotation_preview.h"
 #include "generated/fk_profile.h"

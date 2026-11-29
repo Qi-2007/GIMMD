@@ -5,7 +5,7 @@ using Vec = gimmd::root_translation::Vec3;
 using Getter = Vec*(__fastcall*)(Vec*,void*);
 using Setter = void(__fastcall*)(void*,const Vec*);
 static Getter get, get_scale;
-static Setter set;
+static Setter set, set_scale;
 static bool verified = false, bound = false, captured = false, dirty = false, restored = false;
 static unsigned writes = 0, calls = 0, retained = 0, overwrites = 0, attempts = 0;
 static double maximum_offset = 0;
@@ -37,8 +37,10 @@ static void configure(uintptr_t base) {
     get = root_mode ? reinterpret_cast<Getter>(entry("LocalPositionGet",base)) : nullptr;
     set = root_mode ? reinterpret_cast<Setter>(entry("LocalPositionSet",base)) : nullptr;
     get_scale = root_mode ? reinterpret_cast<Getter>(entry("LocalScaleGet",base)) : nullptr;
-    verified = get && set && get_scale && entry("LocalPositionGetNative",base) && entry("LocalPositionRead",base) &&
-        entry("LocalPositionSetNative",base) && entry("LocalPositionStore",base) && entry("LocalScaleGetNative",base) && entry("LocalScaleRead",base);
+    set_scale = root_mode ? reinterpret_cast<Setter>(entry("LocalScaleSet",base)) : nullptr;
+    verified = get && set && get_scale && set_scale && entry("LocalPositionGetNative",base) && entry("LocalPositionRead",base) &&
+        entry("LocalPositionSetNative",base) && entry("LocalPositionStore",base) && entry("LocalScaleGetNative",base) && entry("LocalScaleRead",base) &&
+        entry("LocalScaleSetNative",base);
 }
 static bool finite(Vec p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
 static float error(Vec a,Vec b) { return std::max({std::abs(a.x-b.x),std::abs(a.y-b.y),std::abs(a.z-b.z)}); }
@@ -46,9 +48,15 @@ static bool read(Getter fn, void* object, Vec* out) {
     __try { return fn && fn(out,object) == out && finite(*out); }
     __except (EXCEPTION_EXECUTE_HANDLER) { result.exception = GetExceptionCode(); return false; }
 }
-static bool write(void* object,Vec value,Vec* observed) {
-    __try { ++calls; set(object,&value); return get(observed,object) == observed && finite(*observed) && error(value,*observed) < 0.00002f; }
+static bool write_with(Setter writer, Getter reader, void* object, Vec value, Vec* observed) {
+    __try { ++calls; writer(object,&value); return reader(observed,object) == observed && finite(*observed) && error(value,*observed) < 0.00002f; }
     __except (EXCEPTION_EXECUTE_HANDLER) { result.exception = GetExceptionCode(); return false; }
+}
+static bool write(void* object,Vec value,Vec* observed) {
+    return write_with(set, get, object, value, observed);
+}
+static bool write_scale(void* object,Vec value,Vec* observed) {
+    return write_with(set_scale, get_scale, object, value, observed);
 }
 static bool sample(double frame, Vec* out) {
     vmd::Quaternion center{};
