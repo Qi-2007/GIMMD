@@ -56,6 +56,16 @@ static void test_breast_mesh_compare(){
     check(out.str().find("\"measuredSubtreeInfluenceLR\":null")!=std::string::npos&&out.str().find("\"baselineVertices\":[[0,0,0]")!=std::string::npos,
           "capture serialized missing weights as zero or subtracted the renderer origin twice");
 }
+static void test_ornament_weight(){
+    gimmd::breast_physics::OrnamentWeight w;float actual=7;w.before=actual;unsigned writes=0;
+    auto get=[&]{return actual;};auto set=[&](float a){actual=a;++writes;};
+    check(w.update(1,false,get,set)&&!writes&&!w.dirty,"neutral ornament changed authored weight");
+    check(w.update(1.3f,false,get,set)&&near(actual,53.5)&&w.dirty,"ornament did not follow enlargement");
+    check(w.update(1.6f,false,get,set)&&near(actual,100)&&writes==2,"ornament calibration endpoint lost");
+    check(w.update(1.6f,false,get,set)&&writes==2,"held ornament rewrote weight");
+    check(!w.update(1,true,get,[](float){})&&w.dirty,"failed ornament restoration cleared ownership");
+    check(w.update(1,true,get,set)&&near(actual,7)&&!w.dirty,"ornament weight not restored");
+}
 static void test_breast_physics(){
     namespace skin=gimmd::skinned_cloth;namespace bc=gimmd::body_collision;
     using Spring=gimmd::breast_physics::Spring;
@@ -264,6 +274,7 @@ int wmain(int argc, wchar_t** argv) {
         test_accessory_rigs();
         test_hair_and_skirt_swing();
         test_breast_physics();
+        test_ornament_weight();
         test_breast_mesh_compare();
         vmd::Motion m;
         std::string error;

@@ -6,6 +6,20 @@
 namespace gimmd::breast_physics {
 namespace bc=body_collision;
 namespace skin=skinned_cloth;
+struct OrnamentWeight {
+    float before=0;bool dirty=false;
+    template<class Read,class Write> bool update(float scale,bool restoring,Read read_weight,Write write_weight){
+        if(!std::isfinite(scale))return false;
+        const float t=restoring?0.f:std::clamp((scale-1.f)/.6f,0.f,1.f);
+        const float target=before+(100.f-before)*t;
+        float actual=read_weight();if(!std::isfinite(actual))return false;
+        if(std::abs(actual-target)>.001f){
+            dirty=true;write_weight(target);actual=read_weight();
+            if(!std::isfinite(actual)||std::abs(actual-target)>.01f)return false;
+        }
+        if(restoring)dirty=false;return true;
+    }
+};
 struct Spring {
     bc::Vec offset{},velocity{}; // Both are expressed in the bone parent's frame.
     static constexpr float dt=float(secondary_physics::Clock::Step);

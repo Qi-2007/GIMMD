@@ -160,6 +160,8 @@ struct Context {
     contact::Vec hip_origin{},hip_up{},hip_right{},hip_forward{};unsigned skirt_supports=0;float minimum_skirt_radius_ratio=1;
     const char* status="disabled";
     BreastBone breasts[2]{};unsigned breast_count=0;
+    struct {Component component{};uintptr_t mesh=0;int index=-1;face_motion::Get get=nullptr;face_motion::Set set=nullptr;
+        gimmd::breast_physics::OrnamentWeight weight{};const char* status="not-applicable";} ornament{};
 };
 static Context s{};
 namespace skin_proxy {static void reset();}
@@ -168,6 +170,7 @@ static void reset_context(){s=empty_context;}
 static bool bind_accessory_mounts();
 static bool bind_rig_accessories(bool head_only);
 static bool bind_hair_mounts();
+static void bind_ornament_shape();
 static bool prepare() {
     if(s.dirty)return false;reset_context();skin_proxy::reset();
     s.requested=std::filesystem::exists(gimmd::player_session::directory/L"physics-enabled.flag");
@@ -325,6 +328,7 @@ static bool bind(void* model,void* const* body,unsigned body_count) {
         auto& bone=s.bones[s.bone_count++];bone.path=unsigned(parent_path);
         if(!motion::read_local(parent_bone,&bone.rotation)||!position::read(position::get,parent_bone,&bone.local))return false;
     }
+    bind_ornament_shape();
     if(s.collisions){
         const bool calibrated_outfit=!std::wcscmp(s.paths[0].name,L"Avatar_Girl_Bow_Collei");
         if(calibrated_outfit&&!bind_accessory_mounts())return false;
@@ -367,6 +371,7 @@ static void* resolve_component(const Component& c,void* model,void* (&cache)[768
         identity(hierarchy::component_game_object(value))!=c.owner)return nullptr;
     return value;
 }
+#include "barbara_ornament_shape.h"
 static bool resolve(void* model,void* (&arrays)[32],void* (&bones)[512],void* (&breast_bones)[2],void* (&breast_parents)[2],bool restoring=false) {
     if(!model||identity(model)!=s.model)return false;void* cache[768]{};
     for(unsigned b=0;b<s.bone_count;++b){bones[b]=resolve_path(s.bones[b].path,model,cache);if(!bones[b])return false;}
@@ -1661,6 +1666,7 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
         }
         ++s.steps;
     }
+    if(!update_ornament_shape(model,plan.steps?s.settings.breast_scale:1.f,false))return false;
     if(!playing&&plan.steps&&!s.settle_remaining){
         const unsigned capacity=unsigned(std::size(s.settled_samples));
         const unsigned index=s.settled_count<capacity?s.settled_count++:capacity-1;
@@ -1712,6 +1718,7 @@ static bool restore(void* model) {
                 bb.dirty=false;++s.restores;
             }else ok=false;
         }
+        if(!update_ornament_shape(model,1.f,true))ok=false;
         if(ok){for(unsigned d=0;d<s.array_count;++d){if(!animator_enabled(arrays[d]))reset_particles(arrays[d]);auto& a=s.arrays[d];if(a.controls_dirty){auto* address=static_cast<uint8_t*>(arrays[d]);
                 std::memcpy(address+0x1bc,&a.scale_before,4);std::memcpy(address+0x1d8,&a.move_before,12);std::memcpy(address+0x1cc,&a.reference_move_before,12);a.controls_dirty=false;}}
             s.dirty=false;}
@@ -1724,6 +1731,7 @@ static void report(std::ostream& out) {
        <<"\",\"arrays\":"<<s.array_count<<",\"particles\":"<<s.particle_count<<",\"bones\":"<<s.bone_count
        <<",\"colliders\":"<<s.collider_count<<",\"breastBones\":"<<s.breast_count<<",\"unsupportedRigidArrays\":"<<s.unsupported<<",\"steps\":"<<s.steps
        <<",\"breastMeshCapture\":\""<<s.breast_capture_status<<'\"'
+       <<",\"breastOrnamentMount\":\""<<s.ornament.status<<'\"'
        <<",\"resets\":"<<s.resets<<",\"restores\":"<<s.restores<<",\"movedSamples\":"<<s.moved<<",\"failures\":"<<s.failures
        <<",\"averageMs\":"<<(s.samples?s.total_ms/s.samples:0)<<",\"maximumMs\":"<<s.max_ms<<",\"maximumLocalDelta\":"<<s.max_delta
        <<",\"playingSamples\":"<<s.playing_samples<<",\"playingSteps\":"<<s.playing_steps
