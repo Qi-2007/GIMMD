@@ -21,6 +21,15 @@ if ($ToeIK -and -not $LegIK) { throw '-ToeIK requires -LegIK.' }
 if ($LegIK -and -not $RootMotion) { throw '-LegIK requires -RootMotion.' }
 if ($RootMotion -and -not $FullBodyFK) { throw '-RootMotion requires -FullBodyFK.' }
 $taskRoot = Split-Path -Parent $PSScriptRoot
+$taskGameSha = 'B77B586DDC5D69EC7F1F70DB3C44DCF18FE2A59842F7277427215A4C99F7645E'
+if ($RuntimeProbe) {
+    foreach ($header in @('gi_profile.h', 'gi_actor_profile.h', 'gi_hierarchy_profile.h')) {
+        $source = Get-Content -LiteralPath (Join-Path $taskRoot "src/generated/$header") -Raw
+        if ($source -notmatch 'BuildSha256\[\] = "([0-9A-F]{64})"' -or $Matches[1] -ne $taskGameSha) {
+            throw "Expected CN 7.3 profile in $header"
+        }
+    }
+}
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio Installer/vswhere.exe is required.' }
 $taskVs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -55,7 +64,6 @@ try {
     $probeSource = 'src/windows/probe.cpp'
     $probeObjects = @()
     if ($RuntimeProbe) {
-        if (-not (Test-Path -LiteralPath (Join-Path $taskRoot 'src/generated/gi_profile.h'))) { throw 'Generate a pinned GI profile first.' }
         $probeSource = 'src/windows/runtime_probe.cpp'
         foreach ($sourceFile in @('src/buffer.c','src/hook.c','src/trampoline.c','src/hde/hde64.c')) {
             $sourcePath = Join-Path $taskRoot "third_party/minhook/$sourceFile"
@@ -84,7 +92,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Runtime observer test build failed.' }
     }
     $taskManifest = [ordered]@{
-        gameVersion='CN 7.2.0'; runtimeValidation='see-docs/GENSHIN_7_2_PORT.md'
+        gameVersion='CN 7.3.0'; runtimeValidation='see-docs/GENSHIN_7_3_PORT.md'
         compilerOptimization='O2'; floatingPoint='precise'
         secondaryPhysics=[bool]($LocalActors -and $FullBodyFK)
         secondaryPhysicsControls=[bool]($LocalActors -and $FullBodyFK)
@@ -93,7 +101,7 @@ try {
         skirtArmCollisionControl=[bool]($LocalActors -and $FullBodyFK)
         breastPhysicsControls=[bool]($LocalActors -and $FullBodyFK)
         externalFaceVmd=[bool]$LocalActors
-        gameExeSha256='8B014F64B5DC12FBC476E0C362B053ABFDD7A1378CD282E4AD81057621DBD6B5'
+        gameExeSha256=$taskGameSha
         schemaVersion=1; faceMotion=[bool]$LocalActors; cameraFront=[bool]($LocalActors -and $CameraPlayback); actorShooting=[bool]($LocalActors -and $CameraPlayback); resourceTrace=[bool]$ResourceTrace; cachedActorSources=[bool]$LocalActors; actorInspection=[bool]$LocalActors; actorMotion=[bool]$LocalActors; actorTemplateLoading=[bool]($ActorTemplates -or $SdkPrefabs); sdkPrefabLoading=[bool]$SdkPrefabs; gameActorResourceIds=[bool]$ActorTemplates; actorMaterialRestore=[bool]$LocalActors; localActors=[bool]$LocalActors; actorSurvey=[bool]$ActorSurvey; playerSession=[bool]$PlayerSession; fullBodyFK=[bool]$FullBodyFK
         dynamicSession=[bool]$PlayerSession; cameraLivePreview=[bool]$CameraPlayback; uidLiveText=[bool]$PlayerSession; holdAtEnd=[bool]$PlayerSession; cameraAdjustments=[bool]$CameraPlayback; cameraPlayback=[bool]$CameraPlayback; cameraFov=[bool]$CameraPlayback; manualCamera=[bool]$CameraPlayback; braidStabilization=[bool]$RootMotion; bgmPause=[bool]$PlayerSession; uidText=[bool]$PlayerSession; clothStabilization=[bool]$RootMotion; centerYaw=[bool]$RootMotion; rootMotion=[bool]$RootMotion; legIK=[bool]$LegIK; toeIK=[bool]$ToeIK
         dllSha256=(Get-FileHash -LiteralPath './gimmd-probe.dll' -Algorithm SHA256).Hash

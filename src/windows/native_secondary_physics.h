@@ -5,6 +5,7 @@ namespace motion=hierarchy::playback;
 namespace position=hierarchy::playback::multi::root_motion;
 namespace contact=gimmd::body_collision;
 namespace skin=gimmd::skinned_cloth;
+namespace fields=gimmd::actor_profile::particle;
 constexpr unsigned BodyCapsules=13;
 constexpr unsigned skirt_capsule_count(bool fitted_rear){return fitted_rear?11:BodyCapsules;}
 using Quat=hierarchy::Quat;
@@ -198,8 +199,8 @@ static bool item(uintptr_t array,unsigned index,void*& value) {
 static bool particle_fields(void* particle,void*& bone,int& parent_node,bool& real) {
     char name[96]{};
     if(!class_name(particle,name)||std::strcmp(name,"VerletParticle")||
-        !read_bytes(reinterpret_cast<uintptr_t>(particle)+0x18,&bone,8)||
-        !read_bytes(reinterpret_cast<uintptr_t>(particle)+0x16c,&parent_node,4))return false;
+        !read_bytes(reinterpret_cast<uintptr_t>(particle)+fields::Bone,&bone,8)||
+        !read_bytes(reinterpret_cast<uintptr_t>(particle)+fields::Parent,&parent_node,4))return false;
     real=bone&&identity(bone);return true;
 }
 static bool bind(void* model,void* const* body,unsigned body_count) {
@@ -256,7 +257,8 @@ static bool bind(void* model,void* const* body,unsigned body_count) {
                 particle.drape_depth=s.particles[particle.parent_global].drape_depth+1;
                 particle.cape=s.particles[particle.parent_global].cape;
             }
-            for(unsigned k=0;k<4;++k){const unsigned offset[]={0x11c,0x104,0x170,0x1c8};
+            constexpr unsigned offset[]={fields::Damping,fields::Elasticity,fields::Stiffness,fields::Inert};
+            for(unsigned k=0;k<4;++k){
                 if(!read_bytes(particle.token+offset[k],particle.parameters+k,4)||!std::isfinite(particle.parameters[k]))return false;}
             if(!real){particle.rear_skirt=s.particles[particle.parent_global].rear_skirt;continue;}
             particle.bone=identity(bone);const int bone_path=find_path(particle.bone);if(bone_path<0)return false;particle.path=unsigned(bone_path);
@@ -1261,7 +1263,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         const auto& expected=s.particles[p];contact::Vec local{},old{};native_lengths[p]=0;
         if(!item(values,local_index,particles[p])||reinterpret_cast<uintptr_t>(particles[p])!=expected.token)return false;
         const auto address=reinterpret_cast<uintptr_t>(particles[p]);
-        if(!read_bytes(address+0x108,offsets+p,12)||!read_bytes(address+0x160,&local,12)||!read_bytes(address+0x150,&old,12))return false;
+        if(!read_bytes(address+fields::Offset,offsets+p,12)||!read_bytes(address+fields::Position,&local,12)||!read_bytes(address+fields::Previous,&old,12))return false;
         points[p]=contact::add(local,offsets[p]);previous[p]=contact::add(old,offsets[p]);original[p]=points[p];
         if(!contact::finite(points[p])||!contact::finite(previous[p]))return false;
         if((expected.drape_depth||expected.strand_depth)&&(calibrate||reset_history))
@@ -1438,7 +1440,7 @@ static bool collision_pass(void* const* arrays,void* const* bones,const contact:
         if(s.particles[p].drape_depth||s.particles[p].strand_depth){s.particles[p].current=points[p];s.particles[p].previous=previous[p];}
         if(s.particles[p].synthetic){s.particles[p].current=points[p];s.particles[p].previous=previous[p];continue;}
         const auto local=contact::sub(points[p],offsets[p]),old=contact::sub(previous[p],offsets[p]);
-        auto* address=static_cast<uint8_t*>(particles[p]);std::memcpy(address+0x160,&local,12);std::memcpy(address+0x150,&old,12);
+        auto* address=static_cast<uint8_t*>(particles[p]);std::memcpy(address+fields::Position,&local,12);std::memcpy(address+fields::Previous,&old,12);
     }
     for(unsigned i=0;i<s.link_count;++i){const auto& link=s.links[i];
         s.maximum_link_stretch=std::max(s.maximum_link_stretch,double(std::abs(contact::length(contact::sub(points[link.a],points[link.b]))/link.length-1)));}

@@ -1,4 +1,4 @@
-// Runtime observer: FufuLauncher-derived masks are generated separately.
+// Runtime observer: exact entry bytes are generated from the pinned executable.
 // Pose/time/Animator setters require explicit experiment options. FOV passes unchanged.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -89,18 +89,16 @@ static bool executable(uintptr_t address, uintptr_t base) {
         (flags == PAGE_EXECUTE || flags == PAGE_EXECUTE_READ ||
          flags == PAGE_EXECUTE_READWRITE || flags == PAGE_EXECUTE_WRITECOPY);
 }
-static bool matches(const gi::Candidate& candidate, uintptr_t base) {
-    if (!executable(base + candidate.rva, base)) return false;
-    std::vector<uint8_t> bytes(candidate.size);
-    if (!read_bytes(base + candidate.rva, bytes.data(), bytes.size())) return false;
-    for (size_t i = 0; i < bytes.size(); ++i)
-        if (candidate.mask[i] >= 0 && bytes[i] != candidate.mask[i]) return false;
-    return true;
+static bool matches(const gi::Entry& candidate, uintptr_t base) {
+    uint8_t bytes[sizeof(candidate.bytes)]{};
+    return executable(base + candidate.rva, base) &&
+        read_bytes(base + candidate.rva, bytes, sizeof(bytes)) &&
+        !std::memcmp(bytes, candidate.bytes, sizeof(bytes));
 }
 static uintptr_t unique(const char* name, uintptr_t base) {
     uintptr_t result = 0;
     unsigned count = 0;
-    for (const auto& candidate : gi::Candidates) {
+    for (const auto& candidate : gi::Entries) {
         if (!std::strcmp(name, candidate.name)) {
             ++count;
             if (!matches(candidate, base)) return 0;
@@ -388,18 +386,16 @@ extern "C" __declspec(dllexport) DWORD WINAPI GimmdProbe(void*) {
         bool message_unhooked = true;
         if (build_match) {
             fov = unique("ChangeFOV", base);
-            get_main = reinterpret_cast<GetMainFn>(unique("FreeCamCameraGetMain", base));
-            get_transform = reinterpret_cast<GetTransformFn>(unique("FreeCamComponentGetTransform", base));
-            get_position = reinterpret_cast<GetPositionFn>(unique("FreeCamTransformGetPosition", base));
+            get_main = reinterpret_cast<GetMainFn>(unique("CameraCurrent", base));
+            get_transform = reinterpret_cast<GetTransformFn>(unique("ComponentTransform", base));
+            get_position = reinterpret_cast<GetPositionFn>(unique("WorldPositionGet", base));
             find_string = reinterpret_cast<FindStringFn>(unique("FindString", base));
             find_object = reinterpret_cast<FindObjectFn>(unique("FindGameObject", base));
             const auto camera_entry = reinterpret_cast<uintptr_t>(get_main);
-            const auto all_entry = camera_entry ? camera_entry + 16 : 0;
-            uint8_t opcode = 0;
-            if (all_entry && read_bytes(all_entry, &opcode, 1) && opcode == 0xe9 && follow_jump(all_entry, base))
-                get_all = reinterpret_cast<GetMainFn>(all_entry);
+            const auto all_entry = unique("CameraAll", base);
+            get_all = all_entry && follow_jump(all_entry, base) ? reinterpret_cast<GetMainFn>(all_entry) : nullptr;
             status = "runtime-contract-mismatch";
-            if (fov && get_main && get_all && get_transform && get_position &&
+            if (fov && get_main && get_all && get_transform && get_position && find_string && find_object &&
                 follow_jump(camera_entry, base) && read_bytes(fov, original_bytes, sizeof(original_bytes))) {
                 window_thread = 0; EnumWindows(find_window, 0);
                 message_callback_count.store(0);
@@ -522,7 +518,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI GimmdProbe(void*) {
             << ",\n  \"gameplayCameraIdentity\": \"unverified\""
             << ",\n  \"arrayLayout\": \"upstream-x64-hypothesis-bounded-to-16\",\n  \"candidates\": [\n";
         bool first = true;
-        for (const auto& candidate : gi::Candidates) {
+        for (const auto& candidate : gi::Entries) {
             if (!first) report << ",\n";
             first = false;
             report << "    {\"name\": \"" << candidate.name << "\", \"rva\": " << candidate.rva
@@ -1058,6 +1054,33 @@ int wmain(int argc,wchar_t** argv) {
         uint8_t before[32]{};
         const auto target = reinterpret_cast<void*>(&mock_fov);
         check(read_bytes(reinterpret_cast<uintptr_t>(target), before, sizeof(before)), "fixture read failed");
+        const auto host_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        gi::Entry fixture{"fixture", static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target) - host_base), {}};
+        std::memcpy(fixture.bytes, before, sizeof(before));
+        check(matches(fixture, host_base), "exact profile entry rejected");
+        fixture.bytes[31] ^= 1;
+        check(!matches(fixture, host_base), "changed entry accepted");
+        check(!std::strcmp(gi::BuildSha256, gimmd::hierarchy_profile::BuildSha256) &&
+              !std::strcmp(gi::BuildSha256, gimmd::actor_profile::BuildSha256), "mixed client profiles");
+        {
+            // Model the dump independently of the generated offsets. The old
+            // transform slot now contains a string, and the parent moved too.
+            char type_name[96] = "VerletParticle";
+            uintptr_t klass[26]{}, bone[3]{0, 0, 42}, particle[60]{};
+            klass[0x70 / 8] = reinterpret_cast<uintptr_t>(type_name);
+            particle[0] = reinterpret_cast<uintptr_t>(klass);
+            particle[0x10 / 8] = reinterpret_cast<uintptr_t>(bone);
+            particle[0x18 / 8] = reinterpret_cast<uintptr_t>(type_name);
+            particle[0x180 / 8] = 7;
+            void* transform = nullptr;
+            int parent = 0;
+            bool real = false;
+            check(local_actors::secondary_physics::particle_fields(particle, transform, parent, real) &&
+                  transform == bone && real && parent == 7, "CN 7.3 particle layout mismatch");
+            particle[0x10 / 8] = 0;
+            check(local_actors::secondary_physics::particle_fields(particle, transform, parent, real) &&
+                  !transform && !real, "end particle treated as a transform");
+        }
         check(MH_Initialize() == MH_OK, "hook initialize failed");
         check(MH_CreateHook(target, reinterpret_cast<void*>(&observe_fov), reinterpret_cast<void**>(&original_fov)) == MH_OK,
             "hook creation failed");
@@ -1814,14 +1837,14 @@ int wmain(int argc,wchar_t** argv) {
         uintptr_t class_a[64]{}, class_b[64]{}, cache_b[34]{}, info[8]{}, table[8]{};
         static const char animator_name[48] = "Animator", behaviour_name[48] = "Behaviour", enabled_name[48] = "get_enabled";
         class_a[2] = reinterpret_cast<uintptr_t>(animator_name); class_a[11] = reinterpret_cast<uintptr_t>(class_b);
-        class_b[2] = reinterpret_cast<uintptr_t>(behaviour_name); class_b[19] = reinterpret_cast<uintptr_t>(table);
+        class_b[2] = reinterpret_cast<uintptr_t>(behaviour_name); class_b[0x28 / 8] = reinterpret_cast<uintptr_t>(table);
         table[0] = reinterpret_cast<uintptr_t>(info); info[2] = reinterpret_cast<uintptr_t>(enabled_name);
         info[0] = reinterpret_cast<uintptr_t>(&mock_fov);
         cache_b[33] = reinterpret_cast<uintptr_t>(class_b); uintptr_t cache_pointer = reinterpret_cast<uintptr_t>(cache_b);
         md::reset(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))); md::profile_verified = true;
         md::behaviour_slot = reinterpret_cast<uintptr_t>(&cache_pointer); md::capture(reinterpret_cast<uintptr_t>(class_a));
         check(md::parent_offset == 88 && md::text_count == 2 && md::method_count == 1, "bounded metadata discovery failed");
-        check(md::methods[0].table_offset == 152 && md::methods[0].name_offset == 16 && md::methods[0].code_count == 1,
+        check(md::methods[0].table_offset == 0x28 && md::methods[0].name_offset == 16 && md::methods[0].code_count == 1,
             "method name/code candidate association failed");
         md::reset(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))); md::profile_verified = true;
         md::behaviour_slot = reinterpret_cast<uintptr_t>(&cache_pointer); class_a[2] = 0;
@@ -1830,7 +1853,6 @@ int wmain(int argc,wchar_t** argv) {
         md::reset(0); md::profile_verified = false; md::capture(1);
         check(!md::method_count && !std::strcmp(md::status, "behaviour-profile-unverified"), "metadata profile bypassed");
         class_a[2] = reinterpret_cast<uintptr_t>(animator_name);
-        class_b[gimmd::hierarchy_profile::ClassMethodTable / sizeof(uintptr_t)] = reinterpret_cast<uintptr_t>(table);
         auto& method_count = *reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(class_b) + gimmd::hierarchy_profile::ClassMethodCount);
         method_count = 1; info[0] = reinterpret_cast<uintptr_t>(class_b);
         info[1] = reinterpret_cast<uintptr_t>(&mock_fov); info[6] = reinterpret_cast<uintptr_t>(enabled_name);

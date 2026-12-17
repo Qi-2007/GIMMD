@@ -381,7 +381,7 @@ class Controller:
         manifest=json.loads((self.directory/'build-manifest.json').read_text(encoding='utf-8-sig'))
         if not manifest.get('localActors'): raise ValueError('请选择支持本地演员的新版构建并开启新会话')
         if operation=='check' and not manifest.get('actorInspection'): raise ValueError('当前会话不支持演员检查，请使用新版构建')
-        if operation in ('spawn-template','load-template') and not manifest.get('actorTemplateLoading'): raise ValueError('当前构建不支持直接加载，请选择 build-studio-7.2-sdk')
+        if operation in ('spawn-template','load-template') and not manifest.get('actorTemplateLoading'): raise ValueError('当前构建不支持直接加载，请选择 build-studio-7.3')
         if operation in ('spawn-template','load-template') and not source: raise ValueError('直接加载必须指定角色')
         if operation in ('hide-player','show-player','camera-move','camera-follow','camera-release') and not manifest.get('actorShooting'): raise ValueError('请切换到拍摄新版构建，并开启新会话')
         if operation.startswith('motion-') and not manifest.get('actorMotion'): raise ValueError('请使用支持演员动作的新版构建并开启新会话')

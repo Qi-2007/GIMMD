@@ -65,7 +65,7 @@ static TickSet ban_apply=nullptr;
 static TickGet tick_get(bool manager){return tick_getters[manager?1:0];}
 static TickSet tick_set(bool manager){return tick_setters[manager?1:0];}
 // Freshly resolve the manager's list on every access; saved managed addresses
-// are comparison tokens only. Layout and BanBindApply were reviewed in 7.2.
+// are comparison tokens only. Layout and BanBindApply were reviewed in 7.3.
 static bool binding_list(void* manager,uintptr_t& array,unsigned& length) {
     uintptr_t list=0,capacity=0;int count=0;
     if(!read_bytes(reinterpret_cast<uintptr_t>(manager)+0x60,&list,8))return false;

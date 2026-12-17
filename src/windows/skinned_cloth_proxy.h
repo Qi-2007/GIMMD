@@ -98,7 +98,7 @@ static bool capture(void* const* bones){
     for(unsigned n=0;n<state.node_count;++n){auto& node=state.nodes[n];if(!frame(bones[node.bone],node.base))return false;
         node.reference={};if(node.child<0)continue;const auto& child=s.particles[node.child];
         if(child.real){sc::Frame child_frame{};if(!frame(bones[child.bone_index],child_frame))return false;node.reference=contact::sub(child_frame.position,node.base.position);}
-        else {contact::Vec end=child.end_local;if(!child.synthetic&&!read_bytes(child.token+0xe0,&end,12))return false;node.reference=sc::vector(node.base,end);}}
+        else {contact::Vec end=child.end_local;if(!child.synthetic&&!read_bytes(child.token+fields::EndOffset,&end,12))return false;node.reference=sc::vector(node.base,end);}}
     return true;
 }
 static void predict_node(unsigned n,bool (&done)[32]){

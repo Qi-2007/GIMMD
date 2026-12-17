@@ -17,7 +17,7 @@ static void configure() {
     status=gimmd::player_session::pause_bgm ? "audio-engine-unavailable":"disabled";
     if (!gimmd::player_session::pause_bgm) return;
     auto module=GetModuleHandleW(L"cri_ware_unity.dll"); wchar_t path[32768]{};
-    if (!module||!GetModuleFileNameW(module,path,32768)||image_hash(path)!="0A86D930601F04D106EA8C627A225F0C67E1B7A530650C89D4768242B375C645") {
+    if (!module||!GetModuleFileNameW(module,path,32768)||image_hash(path)!="5CCB72240903376183B3F1925A6CC541537B4E6A0F6B0CEB8014BB5578F867F4") {
         gimmd::player_session::bgm_state.store(3); return;
     }
     ready=reinterpret_cast<Ready>(GetProcAddress(module,"criAtomEx_IsInitialized"));
