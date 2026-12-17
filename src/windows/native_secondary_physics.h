@@ -147,6 +147,7 @@ struct Context {
     double current_penetration=0;SettledSample settled_samples[16]{};unsigned settled_count=0;
     unsigned transported_ends=0;
     bool mesh_diagnostic=false,mesh_diagnostic_done=false;
+    bool breast_capture_pending=false,breast_capture_played=false;const char* breast_capture_status="disabled";
     double current_particle_error=0,maximum_particle_error=0;
     gimmd::secondary_physics::Clock clock{};
     unsigned steps=0,resets=0,samples=0,moved=0,failures=0;double total_ms=0,max_ms=0,max_delta=0;
@@ -173,6 +174,8 @@ static bool prepare() {
     s.collisions=!std::filesystem::exists(gimmd::player_session::directory/L"physics-native-only.flag");
     s.reapply_only=std::filesystem::exists(gimmd::player_session::directory/L"physics-reapply-check.flag");
     s.mesh_diagnostic=std::filesystem::exists(gimmd::player_session::directory/L"physics-mesh-snapshot.flag");
+    s.breast_capture_pending=s.requested&&std::filesystem::exists(gimmd::player_session::directory/L"breast-mesh-compare.flag");
+    if(s.breast_capture_pending)s.breast_capture_status="waiting-for-pause";
     s.status=s.requested?"prepared":"disabled";
     const auto controls=gimmd::player_session::directory/L"physics-controls.txt";
     if(s.requested&&std::filesystem::exists(controls)){
@@ -1513,10 +1516,9 @@ static void dump_mesh(void* renderer,void* copy,std::ostream& out) {
     using Bake=void(__fastcall*)(void*,void*);using Matrix=void(__fastcall*)(void*,float*);
     const auto bake=reinterpret_cast<Bake>(entry("DiagnosticMeshBake",resource_base));
     const auto vertices=reinterpret_cast<GetTransformFn>(entry("DiagnosticMeshVertices",resource_base));
-    const auto triangles=reinterpret_cast<GetTransformFn>(entry("DiagnosticMeshTriangles",resource_base));
     const auto matrix=reinterpret_cast<Matrix>(entry("DiagnosticRendererMatrix",resource_base));
     const auto readable=reinterpret_cast<ActiveFn>(entry("DiagnosticMeshReadable",resource_base));
-    if(!bake||!vertices||!triangles||!matrix||!readable)return;
+    if(!bake||!vertices||!matrix||!readable)return;
     bake(renderer,copy);readable(copy,true);float m[16]{};matrix(renderer,m);
     for(float v:m)if(!std::isfinite(v))return;
     void* values=vertices(copy);uintptr_t count=0;
@@ -1530,9 +1532,7 @@ static void dump_mesh(void* renderer,void* copy,std::ostream& out) {
     out<<",\"vertices\":[";
     for(size_t i=0;i<points.size();++i){const auto p=points[i];const contact::Vec world{m[0]*p.x+m[4]*p.y+m[8]*p.z+m[12],m[1]*p.x+m[5]*p.y+m[9]*p.z+m[13],m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]};
         const auto d=contact::sub(world,s.hip_origin);out<<(i?",":"")<<'['<<contact::dot(d,s.hip_right)<<','<<contact::dot(d,s.hip_up)<<','<<contact::dot(d,s.hip_forward)<<']';}
-    out<<']';values=triangles(copy);count=0;
-    if(!values||!read_bytes(reinterpret_cast<uintptr_t>(values)+0x18,&count,8)||count>600000)return;
-    std::vector<unsigned> indices(count);if(count&&!read_bytes(reinterpret_cast<uintptr_t>(values)+0x20,indices.data(),count*4))return;
+    out<<']';std::vector<unsigned> indices;if(!skin_proxy::triangle_indices(copy,indices))return;
     out<<",\"indices\":[";for(size_t i=0;i<indices.size();++i)out<<(i?",":"")<<indices[i];out<<']';
 }
 static void dump_mesh_guarded(void* renderer,void* source,std::ostream& out) {
@@ -1552,10 +1552,12 @@ static void mesh_snapshot(void* model) {
             dump_mesh_guarded(items[j],source,out);out<<'}';}}
     out<<"]";
 }
+#include "breast_mesh_capture.h"
 static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* const* body,unsigned count) {
     if(!s.requested)return true;
     if(!s.bound&&!bind(model,body,count))return false;
     auto plan=s.clock.sample(seconds,epoch,playing);if(!plan.valid)return false;
+    if(playing&&s.breast_capture_pending)s.breast_capture_played=true;
     if(playing)s.settle_remaining=0;
     else if(plan.reset)s.settle_remaining=24;
     if(!playing&&s.settle_remaining){const unsigned settle=std::min(4u,s.settle_remaining);
@@ -1565,6 +1567,10 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
     const bool end_hold=gimmd::player_session::holding_end.load();
     if(end_hold){++s.end_hold_samples;if(plan.reset)++s.end_hold_resets;}
     if(!plan.reset&&!plan.steps){
+        if(!playing&&s.last_pose&&s.breast_capture_played&&s.breast_capture_pending){
+            s.breast_capture_pending=false;
+            if(!breast_capture::capture(model,breast_bones,breast_parents,seconds))return false;
+        }
         if(s.mesh_diagnostic&&!s.mesh_diagnostic_done&&!playing&&std::abs(seconds-1.84)<.001)mesh_snapshot(model);
         if(!playing&&s.last_pose)for(unsigned b=0;b<s.bone_count;++b){Quat rotation{};position::Vec local{};
             if(!motion::read_local(bones[b],&rotation)||!position::read(position::get,bones[b],&local))return false;
@@ -1647,10 +1653,10 @@ static bool run(void* model,double seconds,uint64_t epoch,bool playing,void* con
             if(s.collisions)for(unsigned c=2;c<=5;++c)
                 if(!bb.spring.contact_arm(parent_frame,base,capsules[c],.055f*scale))return false;
             const auto offset=bb.spring.offset,local=contact::add(base,offset);
-            const position::Vec target_scale{bb.rest_scale.x*scale,bb.rest_scale.y*(1.f+(scale-1.f)*.85f),bb.rest_scale.z*scale};
+            const auto target_scale=gimmd::breast_mesh::shape_scale({bb.rest_scale.x,bb.rest_scale.y,bb.rest_scale.z},scale);
             const auto q=gimmd::rotation_preview::multiply({offset.y*5.f,-offset.x*5.f,0,1},
                 {bb.rest_rotation.x,bb.rest_rotation.y,bb.rest_rotation.z,bb.rest_rotation.w});
-            if(!put_breast_pose(breast_bones[i],target_scale,{local.x,local.y,local.z},{q.x,q.y,q.z,q.w}))return false;
+            if(!put_breast_pose(breast_bones[i],{target_scale.x,target_scale.y,target_scale.z},{local.x,local.y,local.z},{q.x,q.y,q.z,q.w}))return false;
             if(scale!=1.f||s.settings.breast_projection!=0||contact::length(offset)>.00001f)++s.moved;
         }
         ++s.steps;
@@ -1717,6 +1723,7 @@ static void report(std::ostream& out) {
     out<<",\n  \"secondaryPhysics\":{\"requested\":"<<(s.requested?"true":"false")<<",\"status\":\""<<s.status
        <<"\",\"arrays\":"<<s.array_count<<",\"particles\":"<<s.particle_count<<",\"bones\":"<<s.bone_count
        <<",\"colliders\":"<<s.collider_count<<",\"breastBones\":"<<s.breast_count<<",\"unsupportedRigidArrays\":"<<s.unsupported<<",\"steps\":"<<s.steps
+       <<",\"breastMeshCapture\":\""<<s.breast_capture_status<<'\"'
        <<",\"resets\":"<<s.resets<<",\"restores\":"<<s.restores<<",\"movedSamples\":"<<s.moved<<",\"failures\":"<<s.failures
        <<",\"averageMs\":"<<(s.samples?s.total_ms/s.samples:0)<<",\"maximumMs\":"<<s.max_ms<<",\"maximumLocalDelta\":"<<s.max_delta
        <<",\"playingSamples\":"<<s.playing_samples<<",\"playingSteps\":"<<s.playing_steps

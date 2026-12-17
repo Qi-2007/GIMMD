@@ -65,6 +65,7 @@ class Studio:
         self.face_enabled=tk.BooleanVar(value=False)
         self.facial=tk.StringVar()
         self.physics_enabled=tk.BooleanVar(value=False)
+        self.breast_mesh_capture=tk.BooleanVar(value=False)
         self.physics_values={key:tk.StringVar(value=str(PHYSICS_DEFAULTS[key])) for key in PHYSICS_RANGES}
         self.physics_values['skirtArmCollision']=tk.BooleanVar(value=True)
         self.front_camera=tk.BooleanVar(value=True)
@@ -137,7 +138,10 @@ class Studio:
             r,c=divmod(idx,2); low,high=PHYSICS_RANGES[key]
             ttk.Label(breast_box,text=label).grid(row=r,column=c*2,padx=(6,4),pady=3,sticky='w')
             ttk.Spinbox(breast_box,textvariable=self.physics_values[key],from_=low,to=high,increment=inc,width=11).grid(row=r,column=c*2+1,padx=(0,14),pady=3,sticky='w')
-        ttk.Button(physics_tab,text='恢复已验证的默认参数',command=self.reset_physics_controls).pack(anchor='w',pady=6)
+        physics_actions=ttk.Frame(physics_tab); physics_actions.pack(anchor='w',pady=6)
+        ttk.Button(physics_actions,text='恢复已验证的默认参数',command=self.reset_physics_controls).pack(side='left')
+        self.breast_mesh_capture_box=ttk.Checkbutton(physics_actions,text='首次暂停采集胸部网格对照（不随工程保存）',variable=self.breast_mesh_capture)
+        self.breast_mesh_capture_box.pack(side='left',padx=8)
         ttk.Label(physics_tab,text='参数随工程保存。修改后点击“恢复游戏动画”，再点“播放”生效，无需重新连接；暂停后继续不会重新载入参数。',wraplength=650).pack(anchor='w',pady=4)
         ttk.Label(authoring,text='从相机页的手动参数添加关键帧，保存运镜工程或导出可播放的相机 VMD。',wraplength=650).pack(anchor='w',pady=8)
         timing=ttk.Frame(authoring); timing.pack(anchor='w',pady=8)
@@ -311,7 +315,9 @@ class Studio:
                 if operation=='camera-on': self.controller.prepare_camera(Path(self.camera.get()) if self.camera.get().strip() and not self.camera_manual.get() else None)
                 if operation=='play' and self.controller.status.get('mmdPhase') not in (1,2):
                     if not self.motion.get().strip(): raise ValueError('请选择动作 VMD')
-                    self.controller.prepare_physics(self.physics_enabled.get(),self.physics_controls() if self.physics_enabled.get() else None)
+                    physics_enabled=self.physics_enabled.get()
+                    self.controller.prepare_physics(physics_enabled,self.physics_controls() if physics_enabled else None,
+                                                    breast_mesh_capture=physics_enabled and self.breast_mesh_capture.get())
                     self.controller.prepare_face(self.face_enabled.get(),self.facial.get().strip())
                     self.controller.load_motion(Path(self.motion.get()),Path(self.audio.get()) if self.audio.get().strip() else None,float(self.audio_offset.get()))
                     self.controller.prepare_front_camera(self.front_camera.get(),Path(self.camera.get()) if self.camera.get().strip() and not self.camera_manual.get() else None)

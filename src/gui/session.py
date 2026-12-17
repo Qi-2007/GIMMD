@@ -304,10 +304,13 @@ class Controller:
             os.replace(temporary_audio,audio_target)
         temporary=self.directory/'motion-load.tmp'; shutil.copy2(motion,temporary); os.replace(temporary,self.directory/'multi-track.vmd')
 
-    def prepare_physics(self, enabled, controls=None):
+    def prepare_physics(self, enabled, controls=None, *, breast_mesh_capture=False):
         if not self.fresh: raise ValueError('请先连接正在运行的会话')
         manifest=json.loads((self.directory/'build-manifest.json').read_text(encoding='utf-8-sig'))
         if enabled and not manifest.get('secondaryPhysics'): raise ValueError('当前构建不支持动态物理，请选择物理实验构建')
+        if breast_mesh_capture and not enabled: raise ValueError('采集胸部网格对照需先启用动态物理')
+        if breast_mesh_capture and manifest.get('breastMeshCapture') is not True:
+            raise ValueError('当前构建不支持胸部网格对照，请使用新版物理构建重新连接会话')
         settings=validate_physics_controls(controls)
         breast_controls=manifest.get('breastPhysicsControls',False)
         if enabled and not settings['skirtArmCollision'] and not manifest.get('skirtArmCollisionControl'):
@@ -335,6 +338,9 @@ class Controller:
                 atomic_text(self.directory/'physics-controls.txt',data+'\n')
             atomic_text(flag,'1')
         else: flag.unlink(missing_ok=True)
+        capture_flag=self.directory/'breast-mesh-compare.flag'
+        if breast_mesh_capture: atomic_text(capture_flag,'1')
+        else: capture_flag.unlink(missing_ok=True)
 
     def prepare_face(self, enabled, facial=None, *, actor=False):
         if not self.fresh: raise ValueError('请先连接正在运行的会话')

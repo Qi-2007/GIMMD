@@ -19,15 +19,25 @@ static bool frame(void* object,sc::Frame& result,bool renderer=false){
     float m[16]{};get(object,m);for(float v:m)if(!std::isfinite(v))return false;
     result={{{m[0],m[1],m[2]},{m[4],m[5],m[6]},{m[8],m[9],m[10]}},{m[12],m[13],m[14]}};return true;
 }
-static bool bake(void* renderer,void* copy,std::vector<contact::Vec>& points){
+static bool bake_local(void* renderer,void* copy,std::vector<contact::Vec>& points){
     const auto call=reinterpret_cast<BakeFn>(entry("DiagnosticMeshBake",resource_base));
     const auto readable=reinterpret_cast<ActiveFn>(entry("DiagnosticMeshReadable",resource_base));
     const auto vertices=reinterpret_cast<GetTransformFn>(entry("DiagnosticMeshVertices",resource_base));
     if(!call||!readable||!vertices)return false;call(renderer,copy);readable(copy,true);
-    void* values=vertices(copy);uintptr_t count=0;sc::Frame matrix{};
-    if(!values||!read_bytes(reinterpret_cast<uintptr_t>(values)+0x18,&count,8)||count==0||count>100000||!frame(renderer,matrix,true))return false;
+    void* values=vertices(copy);uintptr_t count=0;
+    if(!values||!read_bytes(reinterpret_cast<uintptr_t>(values)+0x18,&count,8)||count==0||count>100000)return false;
     points.resize(count);if(!read_bytes(reinterpret_cast<uintptr_t>(values)+0x20,points.data(),count*sizeof(contact::Vec)))return false;
+    return true;
+}
+static bool bake(void* renderer,void* copy,std::vector<contact::Vec>& points){
+    sc::Frame matrix{};if(!bake_local(renderer,copy,points)||!frame(renderer,matrix,true))return false;
     for(auto& p:points){p=sc::point(matrix,p);if(!contact::finite(p))return false;}return true;
+}
+static bool triangle_indices(void* copy,std::vector<unsigned>& indices){
+    const auto triangles=reinterpret_cast<GetTransformFn>(entry("DiagnosticMeshTriangles",resource_base));
+    void* values=triangles?triangles(copy):nullptr;uintptr_t count=0;
+    if(!values||!read_bytes(reinterpret_cast<uintptr_t>(values)+0x18,&count,8)||count>600000)return false;
+    indices.resize(count);return !count||read_bytes(reinterpret_cast<uintptr_t>(values)+0x20,indices.data(),count*sizeof(unsigned));
 }
 static bool displaced(void* renderer,void* copy,void* bone,position::Vec original,std::vector<contact::Vec>& points){
     bool ok=false;const position::Vec moved{original.x+.01f,original.y,original.z};

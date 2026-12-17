@@ -64,6 +64,36 @@ class TransportTests(unittest.TestCase):
         self.controller.prepare_physics(True); self.assertTrue(flag.exists())
         self.controller.prepare_physics(False); self.assertFalse(flag.exists())
 
+    def test_breast_mesh_capture_opt_in_and_stale_flag_cleanup(self):
+        manifest=self.directory/'build-manifest.json'
+        atomic_json(manifest,{'secondaryPhysics':True,'breastMeshCapture':True})
+        capture=self.directory/'breast-mesh-compare.flag'; physics=self.directory/'physics-enabled.flag'
+        snapshot=self.directory/'physics-mesh-snapshot.flag'; snapshot.write_bytes(b'keep snapshot')
+        self.controller.prepare_physics(True,breast_mesh_capture=True)
+        self.assertEqual(capture.read_text(),'1'); self.assertEqual(physics.read_text(),'1')
+        self.assertEqual(snapshot.read_bytes(),b'keep snapshot')
+        self.controller.prepare_physics(True)
+        self.assertFalse(capture.exists()); self.assertTrue(physics.exists())
+        self.assertEqual(snapshot.read_bytes(),b'keep snapshot')
+        capture.write_text('stale'); atomic_json(manifest,{})
+        self.controller.prepare_physics(False)
+        self.assertFalse(capture.exists()); self.assertFalse(physics.exists())
+        self.assertEqual(snapshot.read_bytes(),b'keep snapshot')
+
+    def test_breast_mesh_capture_rejects_incompatible_requests_before_writes(self):
+        base={'secondaryPhysics':True,'secondaryPhysicsControls':True,'breastPhysicsControls':True}
+        for name in ('physics-controls.txt','physics-enabled.flag','breast-mesh-compare.flag','physics-mesh-snapshot.flag'):
+            (self.directory/name).write_bytes(b'original')
+        def contents(): return {p.name:p.read_bytes() for p in self.directory.iterdir()}
+        for enabled,capability in [(True,{}),(True,{'breastMeshCapture':False}),(True,{'breastMeshCapture':'true'}),
+                                   (False,{'breastMeshCapture':True})]:
+            with self.subTest(enabled=enabled,capability=capability):
+                atomic_json(self.directory/'build-manifest.json',{**base,**capability})
+                before=contents()
+                with self.assertRaisesRegex(ValueError,'胸部网格对照'):
+                    self.controller.prepare_physics(enabled,breast_mesh_capture=True)
+                self.assertEqual(contents(),before)
+
     def test_face_opt_in_requires_capability_and_preserves_disabled_flag_on_error(self):
         atomic_json(self.directory/'build-manifest.json',{})
         self.controller.prepare_face(False)
@@ -450,6 +480,33 @@ class TransportTests(unittest.TestCase):
         directory=stage_session(ROOT/'build-studio-cloth-static',ROOT/'build-studio/multi-track.vmd',None,self.directory/'sessions',stabilize_cloth=True)
         self.assertEqual((directory/'cloth-static.flag').read_text(),'1')
         self.assertTrue(json.loads((directory/'session.json').read_text())['stabilizeCloth'])
+
+    def test_breast_mesh_capture_checkbox_only_applies_on_new_physics_playback(self):
+        import tkinter as tk
+        from unittest.mock import Mock,patch
+        from player_gui import Studio
+        from session import PHYSICS_DEFAULTS
+        root=tk.Tk(); root.withdraw()
+        try:
+            app=Studio(root,test=True); app.controller=Mock(spec=Controller)
+            app.controller.status={'dynamicSession':True,'mmdPhase':0}
+            app.set_controls(True); app.motion.set('fixture.vmd'); app.physics_enabled.set(True)
+            self.assertFalse(app.breast_mesh_capture_box.instate(['selected']))
+            app.buttons['play'].invoke()
+            prepare=app.controller.prepare_physics
+            prepare.assert_called_once_with(True,PHYSICS_DEFAULTS,breast_mesh_capture=False)
+            project=self.directory/'project.json'
+            with patch('player_gui.filedialog.asksaveasfilename',return_value=str(project)):
+                app.save_project(); without_capture=project.read_bytes()
+                app.breast_mesh_capture_box.invoke(); app.save_project()
+                self.assertEqual(project.read_bytes(),without_capture)
+            app.buttons['play'].invoke(); prepare.assert_called_with(True,PHYSICS_DEFAULTS,breast_mesh_capture=True)
+            app.controller.status['mmdPhase']=2; prepare.reset_mock()
+            app.buttons['play'].invoke(); prepare.assert_not_called()
+            app.controller.status['mmdPhase']=0; app.physics_enabled.set(False)
+            app.buttons['play'].invoke(); prepare.assert_called_once_with(False,None,breast_mesh_capture=False)
+            self.assertFalse(app.last_error)
+        finally: root.destroy()
 
     def test_real_buttons_and_layout(self):
         import tkinter as tk

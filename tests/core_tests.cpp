@@ -8,6 +8,7 @@
 #include "core/cloth_surface.h"
 #include "core/skinned_cloth.h"
 #include "core/breast_physics.h"
+#include "core/breast_mesh_compare.h"
 #include "core/collei_shoulder.h"
 #include <sstream>
 #include "vmd.h"
@@ -31,6 +32,30 @@ static void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 static bool near(double a, double b) { return std::abs(a-b) < 1e-5; }
+static void test_breast_mesh_compare(){
+    namespace bm=gimmd::breast_mesh;namespace bc=gimmd::body_collision;
+    const std::array<bc::Vec,2> deltas{{{0,.02f,0},{-.01f,0,0}}};
+    int probe=-1,mode=0;float factor=0;
+    const auto pose=[&](float f,int side){factor=f;probe=side;return mode!=5||side!=1;};
+    const auto bake=[&](auto& points){points={{0,0,0},{1,0,0},{0,1,0}};
+        if(probe>=0){points[1]=bc::add(points[1],bc::scale(deltas[probe],probe==0?.25f:.75f));
+            if(mode==1)points[0].z+=.01f;}
+        else if(factor>1){points[1].z=(factor-1.f)*.1f;if(mode==3)points.pop_back();
+            if(mode==4)points[0].x=std::numeric_limits<float>::infinity();}return true;};
+    const auto topology=[&](auto& t){t={0,1,2};if(mode==2&&factor>1)t={0,2,1};if(mode==6)t[1]=3;return true;};
+    bm::Pair p;const auto run=[&](int m){mode=m;return bm::sample(p,deltas,pose,bake,topology);};
+    check(run(0)&&p.baseline.size()==3&&p.influence.size()==3&&p.indices.size()==3,"valid same-pose mesh comparison refused");
+    check(near(p.influence[1][0],.25)&&near(p.influence[1][1],.75)&&near(p.influence[0][0],0),"directional L/R influence swapped or lost");
+    check(p.moved_over_mm==1&&near(p.max_displacement,.06)&&near(p.stretched[1].z,.06)&&near(p.baseline[1].z,0),"fixed-pose scale comparison mismatched vertices");
+    const auto shape=bm::shape_scale({1,-2,.5f},1.6f);
+    check(near(shape.x,1.6)&&near(shape.y,-3.02)&&near(shape.z,.8),"capture scale no longer matches live shape");
+    check(!run(2)&&!run(3)&&!run(4)&&!run(6),"changed topology, bad count, nonfinite data or invalid triangle accepted");
+    check(run(1)&&p.influence.empty()&&p.stretched.size()==3&&!std::strcmp(p.influence_status,"nonlinear-response"),"unrelated mesh movement exported as valid weights");
+    check(run(5)&&p.influence.empty()&&near(p.max_displacement,.06),"missing right probe erased the valid geometry or leaked partial weights");
+    std::ostringstream out;bm::arrays(out,p,{800,200,-400});
+    check(out.str().find("\"measuredSubtreeInfluenceLR\":null")!=std::string::npos&&out.str().find("\"baselineVertices\":[[0,0,0]")!=std::string::npos,
+          "capture serialized missing weights as zero or subtracted the renderer origin twice");
+}
 static void test_breast_physics(){
     namespace skin=gimmd::skinned_cloth;namespace bc=gimmd::body_collision;
     using Spring=gimmd::breast_physics::Spring;
@@ -239,6 +264,7 @@ int wmain(int argc, wchar_t** argv) {
         test_accessory_rigs();
         test_hair_and_skirt_swing();
         test_breast_physics();
+        test_breast_mesh_compare();
         vmd::Motion m;
         std::string error;
         check(vmd::Parse(bytes.data,m,error),"valid fixture rejected");
