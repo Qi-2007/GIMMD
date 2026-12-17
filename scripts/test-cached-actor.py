@@ -10,7 +10,7 @@ from session import Controller, stage_session, start_loader
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('pid',type=int)
 parser.add_argument('--source',default='Odette')
-parser.add_argument('--build',default='build-studio-7.2-sdk')
+parser.add_argument('--build',default='build-studio-7.3')
 parser.add_argument('--load-only',action='store_true')
 parser.add_argument('--template',action='store_true')
 parser.add_argument('--wait-for-return',action='store_true')

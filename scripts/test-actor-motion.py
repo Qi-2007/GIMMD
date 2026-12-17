@@ -9,7 +9,7 @@ from session import Controller,stage_session,start_loader
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('pid',type=int);p.add_argument('--source',default='Nahida')
-p.add_argument('--build',default='build-studio-7.2-sdk');p.add_argument('--motion',type=Path);p.add_argument('--expect-root',action='store_true');p.add_argument('--expect-helper',action='store_true')
+p.add_argument('--build',default='build-studio-7.3');p.add_argument('--motion',type=Path);p.add_argument('--expect-root',action='store_true');p.add_argument('--expect-helper',action='store_true')
 p.add_argument('--scene-source',action='store_true');p.add_argument('--expect-face',action='store_true')
 a=p.parse_args();root=Path(__file__).resolve().parents[1]
 d=stage_session(root/a.build,None,None,root/'sessions',dynamic_session=True)

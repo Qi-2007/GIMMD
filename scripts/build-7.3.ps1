@@ -4,11 +4,10 @@ $taskRoot = Split-Path -Parent $PSScriptRoot
 $taskOptions = @{
     Test = $true
     RuntimeProbe = $true
-    OutputDirectory = Join-Path $taskRoot 'build-studio-7.2-face'
+    OutputDirectory = Join-Path $taskRoot 'build-studio-7.3'
 }
-if ($OutputDirectory) { $taskOptions.OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory) }
 if ($ReadOnly) {
-    $taskOptions.OutputDirectory = Join-Path $taskRoot 'build-observer-7.2'
+    $taskOptions.OutputDirectory = Join-Path $taskRoot 'build-observer-7.3'
     $taskOptions.AnimatorProbe = $true
     $taskOptions.BindPoseProbe = $true
 } else {
@@ -17,4 +16,5 @@ if ($ReadOnly) {
         $taskOptions[$taskFeature] = $true
     }
 }
+if ($OutputDirectory) { $taskOptions.OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory) }
 & (Join-Path $PSScriptRoot 'build.ps1') @taskOptions

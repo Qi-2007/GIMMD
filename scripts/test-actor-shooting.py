@@ -12,7 +12,7 @@ from session import Controller,stage_session,start_loader
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('pid',type=int)
 a=p.parse_args()
-d=stage_session(root/'build-studio-7.2-shooting',None,None,root/'sessions',dynamic_session=True,manual_camera=True)
+d=stage_session(root/'build-studio-7.3',None,None,root/'sessions',dynamic_session=True,manual_camera=True)
 print('Session:',d,flush=True)
 c=Controller(d);loader=start_loader(d,a.pid);reports={}
 def wait(predicate):

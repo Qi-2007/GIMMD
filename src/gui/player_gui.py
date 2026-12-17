@@ -42,12 +42,12 @@ class Studio:
         self.close_stop_sent=False
         self.dragging=False
         self.author_preview=None; self.preview_generation=0
-        root.title('GIMMD · 创作控制台 · 7.2 动作与角色物理'); root.geometry('820x690'); root.minsize(760, 650)
+        root.title('GIMMD · 创作控制台 · 7.3 动作与角色物理'); root.geometry('820x690'); root.minsize(760, 650)
         root.configure(background='#f4f6f9')
         style = ttk.Style(root); style.theme_use('clam')
         style.configure('TFrame', background='#f4f6f9'); style.configure('TLabel', background='#f4f6f9', font=('Microsoft YaHei UI', 10))
         style.configure('TButton', font=('Microsoft YaHei UI', 10), padding=(12, 7))
-        self.build = tk.StringVar(value=str(ROOT / 'build-studio-7.2-face'))
+        self.build = tk.StringVar(value=str(ROOT / 'build-studio-7.3'))
         self.actor_motion_slot=tk.StringVar(value='1')
         self.actor_source=tk.StringVar(value='当前角色')
         self.actor_result=tk.StringVar(value='连接新版会话后可生成本地可见模型。')

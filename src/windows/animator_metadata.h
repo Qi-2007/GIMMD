@@ -65,7 +65,7 @@ static void capture_named_methods(const uintptr_t (&classes)[2]) {
     parent_matches = parent_get(classes[0]) == classes[1];
     if (!parent_matches) { status = "parent-accessor-mismatch-refused"; return; }
     const auto deadline = GetTickCount64() + 48;
-    // The reviewed search loop uses class+0x98 and a uint16 count at +0xc2 (CN 7.2).
+    // The reviewed search loop uses class+0x28 and a uint16 count at +0xc2 (CN 7.3).
     // Behaviour first so the bounded Animator scan cannot starve its base class.
     for (unsigned order = 0; order < 2; ++order) {
         const unsigned type = 1 - order;

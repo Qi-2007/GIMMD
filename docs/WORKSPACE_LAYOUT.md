@@ -6,7 +6,7 @@
 
 | 目录 | 用途 |
 | --- | --- |
-| `build-studio-7.2-face/` | 当前 GUI 默认构建，可用 `scripts/build-7.2.ps1` 重建 |
+| `build-studio-7.3/` | 当前 GUI 默认构建，可用 `scripts/build-7.3.ps1` 重建 |
 | 其他 `build*/` | 构建输出、测试夹具、离线研究依赖或历史工程引用的版本 |
 | `projects/` | 用户保存的工程，可能包含本机素材绝对路径 |
 | `testmmd/` | 用户提供的 VMD、音频及其他素材 |
@@ -27,7 +27,7 @@
 当前 Windows x64 构建及核心/模拟运行时检查：
 
 ```powershell
-.\scripts\build-7.2.ps1
+.\scripts\build-7.3.ps1
 python -m unittest discover -s tests -p 'test_*.py' -q
 ```
 
