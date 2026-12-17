@@ -12,11 +12,24 @@
 
 ## 自动验证
 
-- [x] `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-7.2.ps1`：1031 项核心检查、292 项合成宿主检查、CLI 和进程内检查通过。
+- [x] `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-7.2.ps1`：1039 项核心检查、292 项合成宿主检查、CLI 和进程内检查通过。
 - [x] 核心回归：父骨骼旋转 90° 且非等比缩放时的推出方向和速度、重复接触、无接触、轴心重合、位移上限、奇异变换拒绝和弹簧回稳；另覆盖 V3 合法及非法输入。
-- [x] `python -m unittest tests/test_studio.py -v`：36/36 通过，覆盖参数存取、越界拒绝、旧版本兼容与主窗口请求高度不超过 690。
+- [x] `python -m unittest tests/test_studio.py -v`：39/39 通过，覆盖采集开关、参数存取、旧版本兼容与主窗口高度约束。
+- [x] 模拟渲染器检查：完整采集、拒绝拓扑变化、采样异常后恢复、拒绝发布恢复失败的结果、保留无可靠权重的几何对照。成功输出另用 JSON 解析器核对。
 
 ## 游戏内验收（未执行）
 
 - [ ] 在有目标骨骼的角色上播放转身、抬臂或交叉手臂的动作，确认缩放和前突可见、推挤方向正确且无明显抖动。
 - [ ] 暂停并跳转以检查回稳；点击「恢复游戏动画」后确认缩放、位置和旋转均恢复。重新播放时确认改动后的参数生效。
+
+## 胸前服装穿模：同姿态网格采集
+
+1. 用带 `breastMeshCapture` 的新构建开始新会话。选择芭芭拉，在「角色物理」启用动态物理并勾选「首次暂停采集胸部网格对照」。采集开关默认关闭，不保存在工程里。
+2. 开始播放，在能看清问题的姿态暂停并保持片刻。无需准确跳到某个时间，也无需切换倍率播放两次。每个会话至多保留一份成功对照，不覆盖已有文件。
+3. 在会话目录查看 `breast-mesh-compare.json`。两次 `Body` 网格采样使用同一动画帧、原始胸骨位置和旋转；仅倍率不同（1.0 与 1.6），前突都为 0。恢复采集前的实际姿态并读回校验后才发布文件，不改写共享网格。
+
+`baselineVertices` 和 `stretchedVertices` 按相同顶点序号排列，共用 `indices`；坐标使用世界轴，原点为 `origin`。`breastCentersLR` 给出相同坐标系下的左右胸骨中心。`measuredSubtreeInfluenceLR` 是逐顶点对左/右胸骨微小平移的响应，不是原始蒙皮权重表，也不标注皮肤或衣料材质。若影响量无法可靠测出，字段为 `null`，原因见 `influenceStatus`，仍保留已验证的两份网格。
+
+如果没有生成文件，退出后的会话报告中查看 `secondaryPhysics.breastMeshCapture`：`waiting-for-pause` 表示尚未触发，`captured` 表示采集成功，`captured-geometry-only` 表示仅几何对照有效；`sampling-failed` 或 `restore-failed` 不会发布本次数据。
+
+芭芭拉实机采集已完成。[同姿态穿模分析](barbara-breast-clipping.md)记录了几何相交、可见层反转和接缝约束的离线对照；不是已部署的穿模修复。

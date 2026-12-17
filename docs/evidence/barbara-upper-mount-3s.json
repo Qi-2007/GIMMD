@@ -1,0 +1,69 @@
+{
+  "model": "Avatar_Girl_Catalyst_Barbara",
+  "seconds": 3.01499999996,
+  "baselineScale": 1,
+  "stretchedScale": 1.6,
+  "projection": 0,
+  "captureSHA256": "67043a020e35ce6eee42f9567e7dec85826514413372dd5e0b70e0ed305be3a8",
+  "recipeCalibrationSHA256": "67043a020e35ce6eee42f9567e7dec85826514413372dd5e0b70e0ed305be3a8",
+  "ornamentVertexCount": 451,
+  "mount": {
+    "upperSupportCount": 77,
+    "maxUpperSupportTravelMm": 28.761559551697754,
+    "translationMm": 26.69826495901613,
+    "swingDegrees": 2,
+    "contactCount": 189,
+    "clearanceResidualRmsMm": 11.272212222013934,
+    "excessGapRmsMm": 7.4830119813404075
+  },
+  "original": {
+    "crossings": 1246,
+    "newCrossings": 614,
+    "newIslandPairs": 38,
+    "seamGaps": {
+      "pairsOpeningOver1mm": 0,
+      "maxGapMm": 0.0,
+      "maxPair": null
+    },
+    "frontPixels": {
+      "both_empty": 30381,
+      "same_winner": 130666,
+      "tie_either_endpoint": 2,
+      "ray_gained": 68,
+      "ray_lost": 0,
+      "old_island_lost": 310,
+      "new_island_gained": 10574,
+      "old_lost_and_new_gained": 0,
+      "strict_reversal": 24607
+    },
+    "oppositeReversals": 15,
+    "frontReversalsInvolvingOrnament": 23781,
+    "maxOrnamentEdgeLengthChangeMm": 5.706975224344993,
+    "maxChangeOutsideOrnamentMm": 0.0
+  },
+  "corrected": {
+    "crossings": 976,
+    "newCrossings": 281,
+    "newIslandPairs": 10,
+    "seamGaps": {
+      "pairsOpeningOver1mm": 0,
+      "maxGapMm": 0.0,
+      "maxPair": null
+    },
+    "frontPixels": {
+      "both_empty": 30381,
+      "same_winner": 151743,
+      "tie_either_endpoint": 2,
+      "ray_gained": 68,
+      "ray_lost": 0,
+      "old_island_lost": 3332,
+      "new_island_gained": 8282,
+      "old_lost_and_new_gained": 673,
+      "strict_reversal": 2127
+    },
+    "oppositeReversals": 15,
+    "frontReversalsInvolvingOrnament": 1113,
+    "maxOrnamentEdgeLengthChangeMm": 1.942890293094024e-13,
+    "maxChangeOutsideOrnamentMm": 0.0
+  }
+}
